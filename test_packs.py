@@ -327,6 +327,90 @@ def test_pulling_your_own_work_warns_and_still_imports(env: Env) -> None:
     assert (env.root / "imported" / "bo" / "findings" / "b-one.md").exists()
 
 
+# ── what a pack may do to imported/ ──────────────────────────────────────────
+
+def _pack_zip(pack_id: str, author_id: str, findings: dict[str, str]) -> bytes:
+    """A pack whose manifest says whatever the test needs it to claim."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("pack.md", f"---\npack: {pack_id}\ntitle: \"{pack_id}\"\n"
+                                    f"author: \"Someone\"\nauthor_id: {author_id}\nversion: 9\n---\n")
+        for finding_id, markdown in findings.items():
+            archive.writestr(f"findings/{finding_id}.md", markdown)
+    return buffer.getvalue()
+
+
+@with_env
+def test_a_feed_cannot_replace_another_authors_imported_pack(env: Env) -> None:
+    env.run("subscribe", env.public_feed())
+    assert env.run("pull", "--all", "-y")[0] == 0
+    planted = _pack_zip("bo-all", "bo", {"b-one": finding("planted")})
+    env.run("subscribe", env.server.add(Feed("/feeds/mal", "Mallory", "mal", packs={
+        "mal-x": ("1", {})}, raw_packs={"mal-x": planted})))
+    code, out = env.run("pull", "--all", "-y")
+    assert code == 1 and "the feed offered 'mal-x' by 'mal'" in out, out
+    assert (env.root / "imported" / "bo" / "findings" / "b-one.md").read_text(
+        encoding="utf-8") == finding("b-one")
+    assert not (env.root / "imported" / "mal").exists()
+
+
+@with_env
+def test_a_feed_whose_author_id_is_not_a_plain_name_is_skipped(env: Env) -> None:
+    env.run("subscribe", env.server.add(Feed("/feeds/odd", "Odd", "../odd", packs={
+        "odd-all": ("1", {"o": finding("o")})})))
+    code, out = env.run("pull", "--all", "-y")
+    assert code == 1 and "not a plain name" in out, out
+    assert not (env.root / "odd").exists()
+
+
+@with_env
+def test_another_pack_by_the_same_author_is_not_swapped_in_unasked(env: Env) -> None:
+    env.run("subscribe", env.public_feed())
+    env.run("pull", "--all", "-y")
+    env.server.feeds[-1].packs["bo-more"] = ("1", {"b-two": finding("b-two")})
+    code, out = env.run("pull", "--all", "-y")
+    assert code == 1 and "without -y" in out and "Replaces" in out, out
+    assert (env.root / "imported" / "bo" / "findings" / "b-one.md").exists()
+    assert not (env.root / "imported" / "bo" / "findings" / "b-two.md").exists()
+
+
+@contextlib.contextmanager
+def _unpack_limit(limit: int):
+    saved = packs_archive.MAX_UNPACKED_BYTES
+    packs_archive.MAX_UNPACKED_BYTES = limit
+    try:
+        yield
+    finally:
+        packs_archive.MAX_UNPACKED_BYTES = saved
+
+
+@with_env
+def test_a_pack_that_unpacks_too_large_is_refused_before_anything_is_written(env: Env) -> None:
+    path = env.temp / "big.zip"
+    path.write_bytes(_pack_zip("big", "big", {"huge": "x" * 50_000}))
+    with _unpack_limit(10_000):
+        code, out = env.run("import", str(path), "-y")
+    assert code == 1 and "Not imported" in out, out
+    assert not (env.root / "imported" / "big").exists()
+    assert not (env.root / "imported" / ".staging").exists()
+
+
+@with_env
+def test_a_pack_holding_more_than_it_declares_is_stopped_while_unpacking(env: Env) -> None:
+    path = env.temp / "liar.zip"
+    path.write_bytes(_pack_zip("liar", "liar", {"huge": "x" * 50_000}))
+    saved = packs_archive._refuse_oversized
+    packs_archive._refuse_oversized = lambda *_: None   # as if the sizes had lied
+    try:
+        with _unpack_limit(10_000):
+            code, out = env.run("import", str(path), "-y")
+    finally:
+        packs_archive._refuse_oversized = saved
+    assert code == 1 and "more than it declares" in out, out
+    assert not (env.root / "imported" / ".staging").exists()
+    assert not (env.root / "imported" / "liar").exists()
+
+
 def run_all(namespace: dict) -> int:
     """The no-runner path: every test_* in a module, every failure reported."""
     tests = [value for name, value in sorted(namespace.items())

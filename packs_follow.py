@@ -19,7 +19,7 @@ import json
 import sys
 import zipfile
 
-from packs_archive import die, import_download, installed_version
+from packs_archive import die, import_download, installed_version, slug_ok
 from packs_feed import FeedError, feed_title, fetch, origin, parse_link, read_feed, redact
 from study_corpus import STUDY_DIR
 from user_secrets import FeedKeyStore
@@ -129,6 +129,12 @@ def survey(keys: FeedKeyStore) -> tuple[list[Offer], int]:
             problems += 1
             continue
         author_id = str(feed.get("author_id", "")).strip()
+        if not slug_ok(author_id):
+            # It names a folder under imported/, so it must be a plain name.
+            print(f"- {address}: the feed's author_id is not a plain name; skipped",
+                  file=sys.stderr)
+            problems += 1
+            continue
         for pack in feed.get("packs", []):
             have = installed_version(author_id, str(pack.get("pack", "")))
             offers.append(Offer(feed, pack, have, address, key))
@@ -195,7 +201,8 @@ def pull_one(offer: Offer, *, assume_yes: bool) -> bool:
     # die() (SystemExit, after printing why) and zipfile raises on a file that is
     # not a zip at all. Either way this pack is a problem and the next one is tried.
     try:
-        return import_download(data, pack_id, assume_yes=assume_yes)
+        author_id = str(offer.feed.get("author_id", "")).strip()
+        return import_download(data, pack_id, author_id=author_id, assume_yes=assume_yes)
     except SystemExit:
         print(f"- {pack_id}: not imported (see above)", file=sys.stderr)
     except zipfile.BadZipFile:
