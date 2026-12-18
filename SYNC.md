@@ -151,7 +151,9 @@ Written for anyone implementing a server. `{root}` is the server's root address,
    should list the computer under. The server must accept any port on that loopback URI (RFC 8252 §7.3).
 3. Authorise with PKCE S256, `scope=study` and `resource={root}/api/sync/v1` (RFC 8707); exchange
    the code with the same `resource`. Refresh tokens may rotate; the client stores each new one at
-   once.
+   once. The client's loopback listener takes only the request carrying this sign-in's `state`:
+   any other request (another program on the computer that found the port) gets a `400` page and
+   the listener goes on waiting, so it cannot end the sign-in.
 
 ### The API — `{root}/api/sync/v1/{corpus}/…`, `Authorization: Bearer <token>`
 
