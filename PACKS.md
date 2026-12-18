@@ -247,11 +247,14 @@ A pack is a file from someone else, so `import` is careful with it:
   before anything is written and again while it is written, since a small download can expand to
   gigabytes.
 - **A feed speaks only for its own author.** A pack pulled from a feed must name, in its `pack.md`,
-  the `author_id` the feed names and the pack id the feed offered; anything else is refused, so a
-  feed you follow cannot replace another author's folder in `imported/`. A feed whose `author_id` is
-  not a plain name is skipped.
-- **One folder per author holds one pack.** An import that would replace a *different* pack by the
-  same author says so, and is never done under `-y`: run it without `-y` and confirm.
+  the `author_id` the feed names and the pack id the feed offered; anything else is refused. A feed
+  whose `author_id` is not a plain name is skipped.
+- **Each folder remembers where it came from.** `imported/<author_id>/source.txt` records the feed's
+  address (never a key), or that the pack was a file imported by hand. An import that would replace
+  a *different* pack, or a pack from a *different* source — another feed claiming the same author,
+  or a file over a feed's pack — says so and is never done under `-y`: run the same command without
+  `-y` and confirm. So a feed you follow cannot quietly overwrite another author's findings. A folder
+  imported before sources were recorded is adopted by the first update of the same pack.
 - **Nothing is written until you confirm**, and you see the author, version, licence and finding count
   first.
 

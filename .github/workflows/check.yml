@@ -107,7 +107,7 @@ jobs:
         run: |
           set -e
           for test in test_study_text.py test_study_sections.py test_packs.py \
-                      test_sync.py test_sync_login.py; do
+                      test_sync.py test_sync_login.py test_sync_names.py; do
             echo "::group::$test"
             python "$test"
             echo "::endgroup::"

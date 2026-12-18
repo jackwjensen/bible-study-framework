@@ -19,7 +19,7 @@ import json
 import sys
 import zipfile
 
-from packs_archive import die, import_download, installed_version, slug_ok
+from packs_archive import FeedOffer, die, import_download, installed_version, slug_ok
 from packs_feed import FeedError, feed_title, fetch, origin, parse_link, read_feed, redact
 from study_corpus import STUDY_DIR
 from user_secrets import FeedKeyStore
@@ -201,8 +201,8 @@ def pull_one(offer: Offer, *, assume_yes: bool) -> bool:
     # die() (SystemExit, after printing why) and zipfile raises on a file that is
     # not a zip at all. Either way this pack is a problem and the next one is tried.
     try:
-        author_id = str(offer.feed.get("author_id", "")).strip()
-        return import_download(data, pack_id, author_id=author_id, assume_yes=assume_yes)
+        offered = FeedOffer(str(offer.feed.get("author_id", "")).strip(), pack_id, offer.address)
+        return import_download(data, offered, assume_yes=assume_yes)
     except SystemExit:
         print(f"- {pack_id}: not imported (see above)", file=sys.stderr)
     except zipfile.BadZipFile:

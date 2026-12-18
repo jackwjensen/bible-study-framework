@@ -171,8 +171,10 @@ class _Callback(http.server.BaseHTTPRequestHandler):
         expected = type(self).expected_state
         given = answer.get("state", "").encode("utf-8")
         if expected is None or not secrets.compare_digest(given, expected.encode("utf-8")):
-            self._page(400, sync_page.failed("This answer does not belong to the sign-in that is "
-                                             "waiting; that one is still waiting."))
+            self._page(400, sync_page.failed(
+                "This page did not come from the sign-in that is waiting, so nothing was "
+                "changed. If you started `python sync.py login`, approve at the address it "
+                "printed; it is still waiting for that."))
             return
         complete = type(self).complete
         outcome = complete(answer) if complete else sync_page.failed("The sign-in was not expected.")

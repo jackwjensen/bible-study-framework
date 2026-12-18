@@ -21,6 +21,7 @@ import shutil
 import sys
 import zipfile
 from pathlib import Path
+from typing import NamedTuple
 
 from study_corpus import FINDINGS_DIR, IMPORTED_DIR, MANIFEST_NAME
 from study_frontmatter import load_content, normalize_list
@@ -34,6 +35,11 @@ from study_text import romanize
 MAX_UNPACKED_BYTES = 100 * 1024 * 1024
 MAX_PACK_FILES = 10_000
 _COPY_CHUNK_BYTES = 1024 * 1024
+
+#: Beside pack.md in imported/<author_id>/: where that pack came from — the feed's
+#: address (never with a key), or FILE_SOURCE for a zip imported by hand.
+SOURCE_FILE = "source.txt"
+FILE_SOURCE = "a file imported by hand"
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -231,14 +237,47 @@ def _unpack(zf: zipfile.ZipFile, members: dict, staging: Path) -> None:
                 out.write(chunk)
 
 
+class FeedOffer(NamedTuple):
+    """What a feed said it offers: whose pack, which pack, and the feed's address."""
+
+    author_id: str
+    pack_id: str
+    feed: str
+
+
+def _source_of(author_id: str) -> str | None:
+    """Where the pack in imported/<author_id>/ came from, as recorded; None if unrecorded."""
+    path = IMPORTED_DIR / author_id / SOURCE_FILE
+    return path.read_text(encoding="utf-8").strip() if path.is_file() else None
+
+
+def _replacement(author_id: str, pack_id: str, source: str) -> str | None:
+    """Why this import would replace something it should not replace unasked, or None.
+
+    One folder per author holds one pack, and the folder remembers where it came
+    from (SOURCE_FILE). Replacing a different pack, or a pack that came from a
+    different feed or from a file, is never done unasked: otherwise any feed you
+    follow could name another author's id and overwrite their findings. A folder
+    imported before the source was recorded is adopted by the first update of the
+    same pack.
+    """
+    other_pack = _other_pack_in(author_id, pack_id)
+    if other_pack is not None:
+        return f"imported/{author_id}/ holds the pack '{other_pack}', which this import removes"
+    recorded = _source_of(author_id)
+    if recorded is not None and recorded != source:
+        return (f"imported/{author_id}/ came from {recorded}; this pack comes from {source} "
+                "and would take its place")
+    return None
+
+
 def import_zip(zip_path: Path, *, assume_yes: bool = False,
-               expect: tuple[str, str] | None = None) -> int:
+               offer: FeedOffer | None = None) -> int:
     """Place a received pack in imported/<author_id>/.
 
-    `expect` is (author_id, pack id) when the pack came from a feed: the feed
-    says whose pack it offers, and a pack whose own manifest claims another
-    author or another pack is refused — otherwise any feed you follow could
-    replace a different author's imported findings with its own.
+    `offer` is what the feed said when the pack came from one: a pack whose own
+    manifest claims another author or another pack is refused, and the feed's
+    address is recorded as the folder's source (see _replacement).
     """
     if not zip_path.exists():
         die(f"no such file: {zip_path}")
@@ -271,11 +310,13 @@ def import_zip(zip_path: Path, *, assume_yes: bool = False,
         shutil.rmtree(staging)
         die(f"manifest author_id '{author_id}' is not a safe directory name")
     pack_id = str(meta["pack"]).strip()
-    if expect is not None and (author_id, pack_id) != expect:
+    if offer is not None and (author_id, pack_id) != (offer.author_id, offer.pack_id):
         shutil.rmtree(staging)
         die(f"the pack says it is '{pack_id}' by '{author_id}', but the feed offered "
-            f"'{expect[1]}' by '{expect[0]}'; not imported. Tell the feed's publisher.")
-    replaced = _other_pack_in(author_id, pack_id)
+            f"'{offer.pack_id}' by '{offer.author_id}'; not imported. The feed's publisher "
+            "would have to fix it; nothing here was changed.")
+    source = offer.feed if offer is not None else FILE_SOURCE
+    replaced = _replacement(author_id, pack_id, source)
 
     incoming = sorted((staging / "findings").glob("*.md")) if (staging / "findings").exists() else []
     if not incoming:
@@ -307,14 +348,12 @@ def import_zip(zip_path: Path, *, assume_yes: bool = False,
     print("They do NOT become your findings. To use one, write your own finding that")
     print("builds_on or tension_with it.\n")
     if replaced is not None:
-        # One folder per author holds one pack, so this import removes another
-        # pack. That is never done unasked: -y answers "update what I have".
-        print(f"Replaces: imported/{author_id}/ now holds the pack '{replaced}', which this "
-              "import removes.")
+        # Never done unasked: -y answers "update what I have", nothing more.
+        print(f"Replaces: {replaced}.")
         if assume_yes:
             shutil.rmtree(staging)
-            die(f"not replacing '{replaced}' with '{pack_id}' unasked; import it without -y "
-                "to confirm")
+            die(f"not replacing imported/{author_id}/ unasked: {replaced}. Run the same command "
+                "without -y to see it and confirm.")
 
     if not assume_yes:
         answer = input("Import? [y/N] ").strip().lower()
@@ -331,6 +370,7 @@ def import_zip(zip_path: Path, *, assume_yes: bool = False,
     (dest_dir / "findings").mkdir(exist_ok=True)
     for path in incoming:
         shutil.copy2(path, dest_dir / "findings" / path.name)
+    (dest_dir / SOURCE_FILE).write_text(source + "\n", encoding="utf-8", newline="\n")
     shutil.rmtree(staging)
 
     print(f"Imported {len(incoming)} findings to imported/{author_id}/")
@@ -348,18 +388,19 @@ def _other_pack_in(author_id: str, pack_id: str) -> str | None:
     return existing if existing and existing != pack_id else None
 
 
-def import_download(data: bytes, pack_id: str, *, author_id: str, assume_yes: bool) -> bool:
+def import_download(data: bytes, offer: FeedOffer, *, assume_yes: bool) -> bool:
     """Import a pack fetched from a feed; whether it went in.
 
     The pack id comes from someone else's server; it names the temp file only if
-    it is a plain folder-safe name, never a path. `author_id` and `pack_id` are
-    what the feed offered, and the pack must say the same about itself.
+    it is a plain folder-safe name, never a path. The pack must say about itself
+    what the feed offered (see import_zip).
     """
+    pack_id = offer.pack_id
     tmp = IMPORTED_DIR / f".download-{pack_id if slug_ok(pack_id) else 'pack'}.zip"
     tmp.parent.mkdir(parents=True, exist_ok=True)
     tmp.write_bytes(data)
     try:
-        return import_zip(tmp, assume_yes=assume_yes, expect=(author_id, pack_id)) == 0
+        return import_zip(tmp, assume_yes=assume_yes, offer=offer) == 0
     finally:
         tmp.unlink(missing_ok=True)
 

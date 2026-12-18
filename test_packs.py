@@ -355,6 +355,55 @@ def test_a_feed_cannot_replace_another_authors_imported_pack(env: Env) -> None:
 
 
 @with_env
+def test_a_feed_claiming_another_authors_id_outright_cannot_replace_their_pack(env: Env) -> None:
+    env.run("subscribe", env.public_feed())
+    env.run("pull", "--all", "-y")
+    env.run("subscribe", env.server.add(Feed("/feeds/mal", "Mallory", "bo", packs={
+        "bo-all": ("9", {"b-one": finding("planted")})})))
+    code, out = env.run("pull", "--all", "-y")
+    assert code == 1 and "came from" in out and "without -y" in out, out
+    assert (env.root / "imported" / "bo" / "findings" / "b-one.md").read_text(
+        encoding="utf-8") == finding("b-one")
+
+
+@with_env
+def test_an_update_from_the_same_feed_records_and_keeps_its_source(env: Env) -> None:
+    address = env.public_feed()
+    env.run("subscribe", address)
+    env.run("pull", "--all", "-y")
+    source = env.root / "imported" / "bo" / "source.txt"
+    assert source.read_text(encoding="utf-8").strip() == address
+    env.server.feeds[-1].packs["bo-all"] = ("2", {"b-one": finding("b-one-v2")})
+    assert env.run("pull", "-y")[0] == 0
+    assert "b-one-v2" in (env.root / "imported" / "bo" / "findings" / "b-one.md").read_text(
+        encoding="utf-8")
+
+
+@with_env
+def test_a_folder_from_before_sources_were_recorded_is_adopted_by_its_update(env: Env) -> None:
+    address = env.public_feed()
+    env.run("subscribe", address)
+    env.run("pull", "--all", "-y")
+    (env.root / "imported" / "bo" / "source.txt").unlink()
+    env.server.feeds[-1].packs["bo-all"] = ("2", {"b-one": finding("b-one")})
+    assert env.run("pull", "-y")[0] == 0
+    assert (env.root / "imported" / "bo" / "source.txt").read_text(
+        encoding="utf-8").strip() == address
+
+
+@with_env
+def test_a_file_import_does_not_replace_a_feeds_pack_unasked(env: Env) -> None:
+    env.run("subscribe", env.public_feed())
+    env.run("pull", "--all", "-y")
+    path = env.temp / "bo.zip"
+    path.write_bytes(_pack_zip("bo-all", "bo", {"b-one": finding("from-a-file")}))
+    code, out = env.run("import", str(path), "-y")
+    assert code == 1 and "came from" in out, out
+    assert (env.root / "imported" / "bo" / "findings" / "b-one.md").read_text(
+        encoding="utf-8") == finding("b-one")
+
+
+@with_env
 def test_a_feed_whose_author_id_is_not_a_plain_name_is_skipped(env: Env) -> None:
     env.run("subscribe", env.server.add(Feed("/feeds/odd", "Odd", "../odd", packs={
         "odd-all": ("1", {"o": finding("o")})})))
