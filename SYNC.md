@@ -123,6 +123,11 @@ is the reader's judgment, like any other change to a finding. Show both, propose
   push, even when the server stores it re-serialised; frontmatter keys the server does not know about
   survive the round trip.
 - **Pulled verbatim.** A pulled item is written exactly as the server sends it.
+- **Only into the corpus.** A listed item becomes a file name, so the client checks each one the
+  server lists before it plans anything: a `kind` with no folder here, or a `slug` that is not an id
+  (`../../x`, an absolute path, a line break) is never pulled or deleted. It is named in the run's
+  report and the run exits non-zero; the other items still sync. A record of such a name in the
+  sync base, which travels with the corpus, is ignored the same way.
 - Line endings and a byte-order mark are not edits: a computer whose git turns LF into CRLF does not
   see every file as changed.
 
@@ -146,12 +151,15 @@ Written for anyone implementing a server. `{root}` is the server's root address,
    should list the computer under. The server must accept any port on that loopback URI (RFC 8252 §7.3).
 3. Authorise with PKCE S256, `scope=study` and `resource={root}/api/sync/v1` (RFC 8707); exchange
    the code with the same `resource`. Refresh tokens may rotate; the client stores each new one at
-   once.
+   once. The client's loopback listener takes only the request carrying this sign-in's `state`:
+   any other request (another program on the computer that found the port) gets a `400` page and
+   the listener goes on waiting, so it cannot end the sign-in.
 
 ### The API — `{root}/api/sync/v1/{corpus}/…`, `Authorization: Bearer <token>`
 
 `{kind}` is `finding` | `theme` | `thread`; `{slug}` is the file's id, `[a-z0-9]+(-[a-z0-9]+)*`, at
-most 160 characters.
+most 160 characters. A client refuses any listed item outside these (see "Only into the corpus"
+above), so a server must never list one.
 
 | Call | Answer |
 |---|---|

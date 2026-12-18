@@ -156,6 +156,10 @@ class _Callback(http.server.BaseHTTPRequestHandler):
 
     result: ClassVar[dict] = {}
     complete: ClassVar[Callable[[dict], sync_page.Outcome] | None] = None
+    #: The `state` this sign-in sent. A request carrying any other is not the
+    #: answer to it — another program on this computer found the port — so it is
+    #: turned away and the listener keeps waiting for the real one.
+    expected_state: ClassVar[str | None] = None
 
     def do_GET(self) -> None:
         parts = urllib.parse.urlsplit(self.path)
@@ -164,10 +168,21 @@ class _Callback(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             return
         answer = {key: values[0] for key, values in urllib.parse.parse_qs(parts.query).items()}
+        expected = type(self).expected_state
+        given = answer.get("state", "").encode("utf-8")
+        if expected is None or not secrets.compare_digest(given, expected.encode("utf-8")):
+            self._page(400, sync_page.failed(
+                "This page did not come from the sign-in that is waiting, so nothing was "
+                "changed. If you started `python sync.py login`, approve at the address it "
+                "printed; it is still waiting for that."))
+            return
         complete = type(self).complete
         outcome = complete(answer) if complete else sync_page.failed("The sign-in was not expected.")
         type(self).result = {**answer, "outcome": outcome}
-        self.send_response(200)
+        self._page(200, outcome)
+
+    def _page(self, status: int, outcome: sync_page.Outcome) -> None:
+        self.send_response(status)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
@@ -211,9 +226,10 @@ def login(server: str, store: TokenStore, *, client_name: str,
         "scope": SCOPE, "resource": resource})
 
     def complete(answer: dict) -> sync_page.Outcome:
-        """State check, code exchange and save — run while the browser waits for its page."""
-        if answer.get("state") != state:
-            return sync_page.failed("The answer did not match this sign-in request.")
+        """Code exchange and save — run while the browser waits for its page.
+
+        The listener has already checked `state` (_Callback.expected_state).
+        """
         if "code" not in answer:
             reason = answer.get("error_description") or answer.get("error") or "no code was sent"
             return sync_page.not_approved(f"The server answered: {reason}.")
@@ -227,7 +243,7 @@ def login(server: str, store: TokenStore, *, client_name: str,
         store.save(server, _token_record(meta, client_id, tokens, client_name))
         return sync_page.signed_in(server, client_name)
 
-    _Callback.result, _Callback.complete = {}, complete
+    _Callback.result, _Callback.complete, _Callback.expected_state = {}, complete, state
     # Flushed: under --no-browser, or run in the background, the address is the
     # only way in, and a buffered print would sit unseen while the listener waits.
     print("Sign in and approve at this address (waiting up to "
@@ -239,7 +255,7 @@ def login(server: str, store: TokenStore, *, client_name: str,
             listener.handle_request()
     finally:
         listener.server_close()
-        _Callback.complete = None
+        _Callback.complete, _Callback.expected_state = None, None
     outcome = _Callback.result.get("outcome")
     if outcome is None:
         raise SyncError("no answer from the browser in time; run login again")
@@ -369,7 +385,7 @@ class Client:
         return body
 
     def get(self, kind: str, slug: str) -> dict | None:
-        status, headers, data = self.call("GET", f"/{kind}/{slug}")
+        status, headers, data = self.call("GET", _item_url(kind, slug))
         if status == 404:
             return None
         if status != 200:
@@ -380,7 +396,7 @@ class Client:
 
     def put(self, kind: str, slug: str, content: bytes, *, version: str | None) -> dict:
         condition = {"If-Match": f'"{version}"'} if version else {"If-None-Match": "*"}
-        status, _, data = self.call("PUT", f"/{kind}/{slug}", body=content, headers={
+        status, _, data = self.call("PUT", _item_url(kind, slug), body=content, headers={
             "Content-Type": "text/markdown; charset=utf-8", **condition})
         body = _json(data)
         if status in (200, 201):
@@ -388,10 +404,19 @@ class Client:
         raise ApiError(status, body)
 
     def delete(self, kind: str, slug: str, *, version: str) -> None:
-        status, _, data = self.call("DELETE", f"/{kind}/{slug}",
+        status, _, data = self.call("DELETE", _item_url(kind, slug),
                                     headers={"If-Match": f'"{version}"'})
         if status not in (200, 204):
             raise ApiError(status, _json(data))
+
+
+def _item_url(kind: str, slug: str) -> str:
+    """One item's path below the corpus, each segment encoded.
+
+    The names are checked before they get here (sync_state.item_ok); encoding is
+    the second layer, so a name can never add a path segment or a query.
+    """
+    return f"/{urllib.parse.quote(kind, safe='')}/{urllib.parse.quote(slug, safe='')}"
 
 
 def _header(headers: dict, name: str) -> str:

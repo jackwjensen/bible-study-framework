@@ -64,7 +64,26 @@ def raw_sha(data: bytes) -> str:
 
 
 def slug_ok(slug: str) -> bool:
-    return bool(_SLUG.match(slug))
+    # fullmatch, not match: `$` also matches before a trailing line break, so
+    # match() let "a\n" through as a slug.
+    return isinstance(slug, str) and bool(_SLUG.fullmatch(slug))
+
+
+def item_ok(kind: object, slug: object) -> bool:
+    """Whether a kind and a slug may name a file in this corpus.
+
+    Everything a server lists is checked with this before it is planned: the
+    slug becomes a file name, and a slug such as `../../x` or an absolute path
+    would otherwise reach a file outside the corpus — written by a pull, removed
+    by a deletion.
+    """
+    return isinstance(kind, str) and kind in KIND_DIRS and isinstance(slug, str) and slug_ok(slug)
+
+
+def key_ok(key: str) -> bool:
+    """item_ok for a `kind/slug` key, as the base records it."""
+    kind, _, slug = key.partition("/")
+    return item_ok(kind, slug)
 
 
 def item_key(kind: str, slug: str) -> str:
@@ -77,6 +96,10 @@ def split_key(key: str) -> tuple[str, str]:
 
 
 def item_path(root: Path, kind: str, slug: str) -> Path:
+    # The callers filter first; this is the second layer, so that no future
+    # caller can turn an unchecked name into a path outside the corpus.
+    if not item_ok(kind, slug):
+        raise ValueError(f"not a syncable item name: {kind!r}/{slug!r}")
     return root / KIND_DIRS[kind] / f"{slug}.md"
 
 
@@ -185,6 +208,14 @@ class SyncState:
                     json.dumps(entry, sort_keys=True))
             else:
                 headers.append(entry)
+        # The base travels with the corpus, so a cloned corpus may carry one that
+        # was edited by hand; a key that cannot name a file in it is dropped.
+        unsafe = sorted(key for key in records if not key_ok(key))
+        for key in unsafe:
+            del records[key]
+        if unsafe:
+            self.notes.append(f"{len(unsafe)} record(s) in the sync base name no file this corpus "
+                              "can hold; ignored.")
         disputed = sorted(key for key, seen in records.items() if len(seen) > 1)
         self.items = {key: json.loads(next(iter(seen))) for key, seen in records.items()
                       if len(seen) == 1}

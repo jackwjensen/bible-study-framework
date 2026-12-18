@@ -16,6 +16,7 @@ import os
 import sys
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -265,6 +266,33 @@ def test_a_denied_sign_in_says_so_in_the_browser_and_in_the_terminal(env: Env) -
     browser.wait()
     assert "Sign-in was not approved" in pages[0] and "You are signed in" not in pages[0]
     assert not env.store.load(env.server.url).get("access_token")
+
+
+@with_env
+def test_a_stray_callback_is_turned_away_and_the_real_sign_in_still_succeeds(env: Env) -> None:
+    env.store.delete(env.server.url)
+    pages: list[str] = []
+
+    def strays_then_approve(url: str) -> None:
+        params = {k: v[0] for k, v in urllib.parse.parse_qs(urllib.parse.urlsplit(url).query).items()}
+        # Another program on this computer reaches the port first, with no state
+        # and then with a wrong one (non-ASCII, too).
+        for stray in ({"code": "forged"}, {"code": "forged", "state": "wrong-ø"}):
+            try:
+                urllib.request.urlopen(params["redirect_uri"] + "?" + urllib.parse.urlencode(stray),
+                                       timeout=10)
+            except urllib.error.HTTPError as refused:
+                pages.append(f"{refused.code} {refused.read().decode('utf-8')}")
+        approving_browser(env)(url)
+
+    def browser(url: str) -> None:   # login() starts listening only once this returns
+        threading.Thread(target=strays_then_approve, args=(url,), daemon=True).start()
+
+    with contextlib.redirect_stdout(io.StringIO()):
+        login(env.server.url, env.store, client_name="t", open_browser=browser, timeout=10)
+    assert env.store.load(env.server.url)["access_token"] == env.server.access
+    assert len(pages) == 2 and all(page.startswith("400 ") for page in pages), pages
+    assert "still waiting" in pages[0]
 
 
 @contextlib.contextmanager

@@ -64,7 +64,7 @@ field or edge already covers it.
    python build_index.py --check
    ```
    and, if you changed the tooling, its tests. Each is a plain script — no test runner needed — and
-   exits non-zero on a failure. CI runs all five on every push to a branch of this repository
+   exits non-zero on a failure. CI runs all six on every push to a branch of this repository
    (not on the pull request itself, so a maintainer pushes your branch here to check it):
    ```bash
    python test_study_text.py
@@ -72,6 +72,7 @@ field or edge already covers it.
    python test_packs.py
    python test_sync.py
    python test_sync_login.py
+   python test_sync_names.py
    ```
 4. **Do not commit `INDEX.md`.** It is generated. If your change affects it, say so in the PR and let it
    regenerate.
