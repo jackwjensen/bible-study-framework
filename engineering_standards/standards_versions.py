@@ -73,7 +73,7 @@ RUNTIME_RULE = "runtime-support"
 # version that wrote it (`packVersion` in .standards-baseline.json). PROVENANCE, not
 # authority: sync_pack.py still decides drift by comparing file contents, so a forgotten
 # bump can never hide a stale file -- it only blurs the label on the report.
-PACK_VERSION = "2026.11.11-5"
+PACK_VERSION = "2026.12.18-4"
 
 # Minimum MAJOR version per action. Majors only: a patch pin is a security practice some repos
 # use deliberately (wordpress-docker-template pins @v7.0.0) and demanding an exact string would
@@ -228,12 +228,26 @@ DOTNET_TFM = re.compile(r"^net(\d+)\.0(?:-[\w.]+)?$", re.IGNORECASE)
 # every repo to move before it states the standard can never be the thing that moves them.
 # `/apply-standards` in a repo is where the repo catches up, and NODE_FLOOR below is what makes
 # that non-optional rather than a suggestion.
+#
+# NOTHING HERE MAY BE A VERSION THE ADVISORY TABLE REFUSES, and that is asserted rather than
+# remembered -- `test_no_runtime_baseline_is_a_release_this_table_refuses` in
+# test_standards_advisories.py. nginx read `1.27-alpine` from before the tier existed until
+# 2026-11-21, by which date every 1.27.x was inside CVE-2026-123007's range: the pack was
+# recording as the estate's normal a release its own `dependency-advisory` rule refuses on
+# sight. No rule reads this dict, so nothing broke and nothing reported it -- which is the
+# argument for the assertion, not against it. A stated baseline is read by people.
+#
+# nginx reads the patched STABLE release, not the newest. Measured across the estate on
+# 2026-11-21: allegro-it-services, allegroit-dk, jacks_corner and sourcetext.ai all run
+# 1.30.7 (two of them as an apk constraint), and prototypes alone runs mainline 1.31.9. A
+# record of what production runs follows the four, and naming the mainline release here would
+# read as an endorsement of mainline for production that nobody decided.
 RUNTIME_BASELINE: dict[str, str] = {
     "dotnet": "net10.0",
     "node": "24",
     "python": "3.14",
     "php": "8.5",
-    "nginx": "1.27-alpine",
+    "nginx": "1.30.7-alpine",
 }
 
 # `uses: owner/repo@ref` and `uses: owner/repo/sub@ref`. The ref is captured whole so a commit
@@ -381,8 +395,8 @@ def check_ci_toolchain(path: Path, lines: list[str], repo_root: Path) -> Iterabl
                 f"this job installs .NET {listed}, but global.json pins the SDK to {pinned}, "
                 f"so nothing below {major}.0 can satisfy it -- rollForward only ever rolls "
                 f"up. If it builds today it is relying on an SDK the runner image happens to "
-                f"preinstall. Install {major}.0.x here; to keep an older SDK as well, list "
-                f"both under a block scalar."
+                f"preinstall. Use `global-json-file: global.json` here; to keep an older SDK as "
+                f"well, list its exact version under `dotnet-version:` beside it."
             ),
         )
 

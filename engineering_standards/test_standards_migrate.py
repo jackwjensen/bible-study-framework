@@ -45,6 +45,19 @@ def test_ef_discovery_finds_each_project_once_and_ignores_vendor_trees() -> None
         assert entity_framework_projects(root) == sorted([first, second])
 
 
+def test_migrations_in_a_subfolder_resolve_to_the_project_that_owns_them() -> None:
+    """WAPPIT keeps its migrations at WAPPIT.Server/Data/Migrations (2026-11-17). The parent
+    of Migrations/ is Data/, which holds no .csproj, so `dotnet ef` run there answered "No
+    project was found". The project is the nearest folder upward that holds a .csproj."""
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        project = root / "WAPPIT.Server"
+        (project / "Data" / "Migrations").mkdir(parents=True)
+        (project / "WAPPIT.Server.csproj").write_text("<Project />", encoding="utf-8")
+        (project / "Data" / "Migrations" / "20260101000000_Init.cs").write_text("// x", encoding="utf-8")
+        assert entity_framework_projects(root) == [project]
+
+
 def test_a_migrations_directory_with_no_generated_code_is_not_a_stack() -> None:
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)

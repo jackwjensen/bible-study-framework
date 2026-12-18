@@ -96,6 +96,58 @@ def test_a_pack_copy_in_a_consumer_is_the_pack_s_to_judge() -> None:
     assert unpinned_lines("Directory.Build.props", body) == []
 
 
+WORKFLOW = ".github/workflows/ci.yml"
+PERMITTED = "permissions:\n  contents: read\n"
+
+
+def test_a_docker_run_image_is_a_declaration() -> None:
+    """The shape the 2026-12-18 scan found in ci/check-php.yml: a floating image started by a step."""
+    body = (
+        PERMITTED
+        + 'jobs:\n  a:\n    steps:\n      - run: |\n          docker run --rm -v "$PWD:/repo" -w /repo php:8.5-cli \\\n            php -l x.php\n'
+    )
+    assert unpinned_lines(WORKFLOW, body) == [7]
+
+
+def test_a_pinned_docker_run_image_is_quiet() -> None:
+    body = (
+        PERMITTED + "jobs:\n  a:\n    steps:\n      - run: docker run --rm --name lint -e A=1 php:8.5.13-cli php -v\n"
+    )
+    assert unpinned_lines(WORKFLOW, body) == []
+
+
+def test_a_variable_image_and_docker_compose_run_declare_nothing() -> None:
+    body = (
+        PERMITTED
+        + "jobs:\n  a:\n    steps:\n      - run: docker run --rm $IMAGE\n      - run: docker compose run web\n"
+    )
+    assert unpinned_lines(WORKFLOW, body) == []
+
+
+def test_a_wildcard_toolchain_input_is_unpinned() -> None:
+    body = (
+        PERMITTED
+        + "jobs:\n  a:\n    steps:\n      - with:\n          dotnet-version: '9.0.x'\n          node-version: 20.x\n"
+    )
+    assert unpinned_lines(WORKFLOW, body) == [7, 8]
+
+
+def test_a_wildcard_in_a_block_scalar_list_is_on_its_own_line() -> None:
+    body = (
+        PERMITTED
+        + "jobs:\n  a:\n    steps:\n      - with:\n          dotnet-version: |\n            8.0.416\n            9.0.x\n"
+    )
+    assert unpinned_lines(WORKFLOW, body) == [9]
+
+
+def test_global_json_file_and_documented_toolchain_forms_are_quiet() -> None:
+    body = (
+        PERMITTED + "jobs:\n  a:\n    steps:\n      - with:\n          global-json-file: global.json\n"
+        "          node-version: '24'\n          python-version: '3.14'\n"
+    )
+    assert unpinned_lines(WORKFLOW, body) == []
+
+
 def test_it_can_never_be_baselined() -> None:
     """A floating version is not reproducible today; a baseline entry would only record that."""
     assert UNPINNED_RULE in NEVER_BASELINED

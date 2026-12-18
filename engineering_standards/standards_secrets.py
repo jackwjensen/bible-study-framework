@@ -21,6 +21,17 @@ different powers:
            placeholders, so they block and cannot be baselined.
   SHAPE    a secret-NAMED key holding a value that is not obviously a placeholder. Blocks, but
            is line-exemptable, because only a human can say "that is our fake demo value".
+           (A FORMAT finding is line-exemptable too, for a documented sample token -- the
+           marker names it and gives a reason, which is the record a baseline would not be.)
+
+WHERE IT READS: EVERY TRACKED TEXT FILE (2026-12-18). Until then the rule read only the per-file
+scope -- source suffixes and named config files -- and an external audit of a vendor's system
+found what that misses: a live Stripe secret key in a tracked extensionless file called `doc`,
+and an admin JWT plus passwords in `Makefile` comments, in a repository the scan called clean.
+So the per-file half (`check_committed_credentials`) is joined by a residue half
+(`check_credentials_in_text`) that the driver runs on every other tracked text file, staged
+files included, so it still blocks at the commit. FORMAT everywhere; SHAPE in configuration
+and in a build recipe, an HTTP request file or an extensionless note (RECIPE_FILENAME). Binaries are skipped by standards_text_files.
 
 THE VALUE IS NEVER PRINTED. Findings name the key and the format, never the secret. Most secret
 scanners echo the match into CI logs, which relocates the leak rather than closing it -- and the
@@ -71,6 +82,15 @@ CREDENTIAL_FORMATS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("a Google API key", re.compile(r"\bAIza[0-9A-Za-z_\-]{35}\b")),
     ("a SendGrid API key", re.compile(r"\bSG\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}")),
     ("a private key block", re.compile(r"-----BEGIN (?:[A-Z ]+ )?PRIVATE KEY-----")),
+    # A signed JSON Web Token: base64url header and payload, both JSON objects -- so both open
+    # with `eyJ` (`{"`) -- and a signature. A bearer token is a working login for as long as it
+    # has not expired, and an ADMIN token pasted into a Makefile comment to "make the curl work"
+    # is exactly how the 2026-12-18 audit found one. Every segment needs a payload, so the bare
+    # `eyJ` prefix written here matches nothing.
+    (
+        "a signed JSON Web Token",
+        re.compile(r"\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{16,}"),
+    ),
 )
 
 # ---- tier 2: a secret-named key holding something that is not a placeholder -------------------
@@ -140,7 +160,27 @@ CONFIG_SUFFIXES = (".json", ".yml", ".yaml", ".ini", ".cfg", ".conf", ".toml", "
 ENV_EXAMPLE = re.compile(r"^\.env\.[\w.-]+$|^\.env$", re.IGNORECASE)
 
 # A staged `.env` is a finding decided entirely by its NAME. Never opened.
-DOTENV_FILENAME = re.compile(r"^\.env(?:\.local|\.production|\.development)?$", re.IGNORECASE)
+#
+# EVERY COPY, NOT FOUR NAMES (security scan, 2026-12-18). Until then only `.env`, `.env.local`,
+# `.env.production` and `.env.development` were never-read; `.env.staging`, `.env.prod` and
+# `.env.bak` were opened and read like any config file -- the custody leak `is_never_read`
+# exists to end, on exactly the copies the .gitignore rule already calls live credentials
+# (standards_gitignore, "every copy of .env"). The committed templates stay readable, because
+# their whole point is to be committed and checked for a real value hiding in them.
+DOTENV_FILENAME = re.compile(r"^\.env(?:\.(?!(?:example|sample|template|dist)$)[\w.-]+)?$", re.IGNORECASE)
+
+# Key material, judged by name for the same reason: a private key, a keystore or a cloud
+# credentials file IS the secret, so the finding needs no read -- and a binary keystore
+# (`.pfx`, `.p12`) cannot be read for a format at all, so before this it reached no rule.
+# `.pem` is deliberately absent: public certificates and CA bundles use it too, and a PEM
+# PRIVATE key is still caught by the format tier, which reads `-----BEGIN ... PRIVATE KEY-----`.
+# Shared with standards_scope.CONFIG_FILENAME, so a name here is always in scope.
+KEY_MATERIAL_PATTERN = (
+    r"[\w.-]+\.(?:key|pfx|p12|keystore|jks)"
+    r"|id_(?:rsa|dsa|ecdsa|ed25519)"
+    r"|[\w.-]+\.secrets?\.json|secrets\.json|credentials\.json"
+)
+KEY_MATERIAL_FILENAME = re.compile(rf"^(?:{KEY_MATERIAL_PATTERN})$", re.IGNORECASE)
 
 
 def is_never_read(path: Path) -> bool:
@@ -161,7 +201,7 @@ def is_never_read(path: Path) -> bool:
     `check_committed_credentials` cannot disagree about which files are never opened and
     which are reported by name -- those must be the same files.
     """
-    return bool(DOTENV_FILENAME.match(path.name))
+    return bool(DOTENV_FILENAME.match(path.name) or KEY_MATERIAL_FILENAME.match(path.name))
 
 
 # Values short enough that they cannot be a working credential. `pwd=1` in a fixture is noise,
@@ -183,6 +223,24 @@ def is_config(path: Path) -> bool:
     return path.suffix.casefold() in CONFIG_SUFFIXES or bool(ENV_EXAMPLE.match(path.name))
 
 
+# Text files OUTSIDE the per-file scope that still get the SHAPE tier, read by
+# `check_credentials_in_text`. A build recipe and an HTTP request file are where somebody pastes
+# the working login to make a target or a request run -- `curl -d '{"password":"..."}'` in a
+# Makefile, `Authorization:` in a `.http` file -- and an extensionless file at the root is
+# a note somebody kept beside the code (the audit's live Stripe key was in one named `doc`).
+#
+# Everything else in the residue -- markdown, scripts, lockfiles, every `.json` that is not
+# configuration -- gets the FORMAT tier only. Those are full of `"password": "Adgangskode"`
+# translation strings and `password: <your password>` documentation, where a key name proves
+# nothing; a known credential shape proves something anywhere.
+RECIPE_FILENAME = re.compile(r"^(?:GNUmakefile|makefile|[\w.-]+\.mk|[\w.-]+\.(?:http|rest))$", re.IGNORECASE)
+
+
+def is_recipe_or_note(path: Path) -> bool:
+    """A build recipe, an HTTP request file, or an extensionless note -- see RECIPE_FILENAME."""
+    return bool(RECIPE_FILENAME.match(path.name)) or (path.suffix == "" and not path.name.startswith("."))
+
+
 def is_placeholder(value: str) -> bool:
     """Whether a value is one secrets.md explicitly allows to be committed."""
     stripped = value.strip().strip("\"'")
@@ -199,14 +257,19 @@ def known_format(text: str) -> str | None:
     return None
 
 
-def leaks_in(path: Path, lines: list[str]) -> Iterable[Leak]:
+def leaks_in(path: Path, lines: list[str], shape: bool | None = None) -> Iterable[Leak]:
     """Every credential this file appears to commit.
 
     Order matters: a known FORMAT is reported even when the key name is innocent, because
     `"note": "sk_live_…"` is still a live key. The shape check then runs only where the format
     check found nothing, so one line never produces two findings.
+
+    `shape` says whether the SHAPE tier applies. Left out it is decided from the path, for a
+    file in the per-file scope: configuration does, source does not. The residue reader passes
+    its own answer, because the residue's config-looking suffixes (every `.json` in the tree)
+    are exactly where the shape tier would drown -- see RECIPE_FILENAME.
     """
-    config = is_config(path)
+    config = is_config(path) if shape is None else shape
     for index, line in enumerate(lines):
         formatted = known_format(line)
         if formatted is not None:
@@ -253,6 +316,21 @@ def check_committed_credentials(path: Path, lines: list[str]) -> Iterable[Violat
     # The SAME predicate the reader asks, not the regex behind it. Two call sites reading one
     # pattern by hand can drift; two asking one function cannot -- and a file the reader
     # refuses to open but the rule does not report would be the silent pass in its purest form.
+    if KEY_MATERIAL_FILENAME.match(path.name):
+        yield Violation(
+            path=path,
+            line=1,
+            rule=SECRET_RULE,
+            message=(
+                f"`{path.name}` is being committed. By its name it is a private key, a keystore "
+                f"or a credentials file -- the secret itself, so it has NOT been read here and "
+                f"does not need to be. Keep it outside the repository (the framework secret "
+                f"store, the server's own key directory, a deploy secret) and add its name to "
+                f".gitignore. A public certificate belongs in a `.crt` or `.pem`. See "
+                f".claude/rules/secrets.md."
+            ),
+        )
+        return
     if is_never_read(path):
         yield Violation(
             path=path,
@@ -268,7 +346,26 @@ def check_committed_credentials(path: Path, lines: list[str]) -> Iterable[Violat
         )
         return
 
-    for leak in leaks_in(path, lines):
+    yield from _report(path, lines, leaks_in(path, lines), is_config(path))
+
+
+def check_credentials_in_text(path: Path, lines: list[str]) -> Iterable[Violation]:
+    """The same rule for a tracked text file OUTSIDE the per-file scope.
+
+    Every such file gets the FORMAT tier: a live key has a known shape wherever it sits, and the
+    2026-12-18 audit found one in an extensionless `doc` file that no rule read. A build recipe,
+    an HTTP request file and an extensionless note get the SHAPE tier too (RECIPE_FILENAME).
+
+    The caller -- the driver, through standards_text_files -- never hands this a file decided by
+    its name (`.env`, key material): those are in the per-file scope and reported there.
+    """
+    shape = is_recipe_or_note(path)
+    yield from _report(path, lines, leaks_in(path, lines, shape=shape), shape)
+
+
+def _report(path: Path, lines: list[str], leaks: Iterable[Leak], configuration: bool) -> Iterable[Violation]:
+    """One finding per leak that is not exempted on its line. The VALUE is never in it."""
+    for leak in leaks:
         if line_exemption_reason(lines, leak.index, SECRET_RULE):
             continue
 
@@ -276,7 +373,7 @@ def check_committed_credentials(path: Path, lines: list[str]) -> Iterable[Violat
         # printing the secret would move the leak into the terminal and the CI log.
         placement = (
             "moved into the framework secret store, a gitignored .env, or generated at first run"
-            if is_config(path)
+            if configuration
             else "read from configuration at runtime -- a literal in source cannot be moved by a "
             "tool, because reading it from config is a code change"
         )

@@ -2,8 +2,8 @@
 """Verify this repository. The one command the hooks, CI, and a human all run.
 
     python engineering_standards/verify.py --staged                # what a commit changes  (pre-commit)
-    python engineering_standards/verify.py                         # the fast push stage: changes since trunk  (pre-push, you)
-    python engineering_standards/verify.py --ci --strict --format github    # the full gate  (CI, every branch push)
+    python engineering_standards/verify.py                         # the fast push stage: changes since trunk  (pre-push to master, you)
+    python engineering_standards/verify.py --ci --strict --format github    # the full gate  (CI: pull requests, master)
     python engineering_standards/verify.py --list                  # say what would run, run nothing
 
 With neither --staged nor --ci, the environment variable CI=true (set by every CI service)

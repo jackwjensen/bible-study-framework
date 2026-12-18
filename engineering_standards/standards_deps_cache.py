@@ -58,6 +58,10 @@ def _load(path: Path) -> dict:
 def _save(path: Path, data: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=".cache-", suffix=".json")
+    # standards: pack-writer-newline exempt -- this file lives in the platform's cache home
+    # (LOCALAPPDATA / XDG_CACHE_HOME), never inside a repository, so no git ever sees its
+    # bytes and nothing can show it as modified. The newline is genuinely free here, which is
+    # precisely the judgment `pack-writer-newline` cannot make from the call site.
     with os.fdopen(handle, "w", encoding="utf-8") as stream:
         json.dump(data, stream, indent=1, sort_keys=True)
     Path(temporary).replace(path)

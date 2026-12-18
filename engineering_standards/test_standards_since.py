@@ -86,7 +86,7 @@ def test_since_reports_a_violation_in_a_changed_file_and_not_in_an_unchanged_one
 
 
 def test_since_still_runs_the_repository_rules_over_the_whole_tree(repo: Path) -> None:
-    """Only per-file rules are scoped. A branch push puts the tree on a remote, so a .gitignore
+    """Only per-file rules are scoped. A push puts the tree on a remote, so a .gitignore
     gap must be reported at push -- unlike --staged, which skips it (Jack/controller, 2026-11-17)."""
     (repo / ".gitignore").unlink()
     (repo / "small.py").write_text("x = 1\n", encoding="utf-8")

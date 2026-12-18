@@ -16,7 +16,13 @@ from pathlib import Path
 
 from standards_core import CheckConfig
 from standards_dispatch import check_source_file
-from standards_injection import CODE_SINKS, check_js_eval_interop, check_php_eval
+from standards_injection import (
+    CODE_SINKS,
+    REACT_RAW_HTML_RULE,
+    check_js_eval_interop,
+    check_php_eval,
+    check_react_raw_html,
+)
 from standards_selftest import run_module_tests
 
 RAZOR = Path("Components/Pages/Invoices.razor")
@@ -207,6 +213,61 @@ def test_the_dispatcher_reaches_php_eval() -> None:
     """An unreachable rule is indistinguishable from a passing one."""
     rules = [v.rule for v in check_source_file(PHP, ["eval($code);"], CheckConfig(), {}, Path("."))]
     assert "php-eval" in rules
+
+
+# ---- react-raw-html (2026-12-18) ---------------------------------------------------------------
+
+TSX = Path("app/posts/[slug]/page.tsx")
+RAW_HTML_EXEMPT = "built at build time from the repository's own markdown files, never user input"
+
+
+def raw_html(*lines: str) -> list[str]:
+    return [v.message for v in check_react_raw_html(TSX, list(lines))]
+
+
+def test_the_audit_shape_is_flagged() -> None:
+    """A vendor's Next.js page: API HTML straight into the prop, no sanitiser in the bundle."""
+    assert raw_html("  <div dangerouslySetInnerHTML={{ __html: post.body }} />")
+
+
+def test_a_wrapped_prop_is_still_read() -> None:
+    assert raw_html("  <div", "    dangerouslySetInnerHTML={{", "      __html: profile.about,", "    }}", "  />")
+
+
+def test_create_element_form_is_flagged() -> None:
+    assert raw_html("React.createElement('div', { dangerouslySetInnerHTML: { __html: html } })")
+
+
+def test_a_recognised_sanitiser_at_the_prop_passes() -> None:
+    assert not raw_html("<div dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(post.body) }} />")
+    assert not raw_html("<div dangerouslySetInnerHTML={{ __html: sanitizeHtml(post.body, options) }} />")
+    assert not raw_html("<div dangerouslySetInnerHTML={{", "  __html: sanitize(post.body),", "}} />")
+
+
+def test_a_sanitised_looking_name_is_not_evidence() -> None:
+    """This module's own history: a reassuring name is not a sanitiser."""
+    assert raw_html("<div dangerouslySetInnerHTML={{ __html: sanitizedBody }} />")
+
+
+def test_a_constant_string_passes() -> None:
+    assert not raw_html("<span dangerouslySetInnerHTML={{ __html: '&nbsp;' }} />")
+
+
+def test_a_raw_html_line_exemption_silences_it() -> None:
+    assert not raw_html(
+        f"{{/* standards: {REACT_RAW_HTML_RULE} exempt -- {RAW_HTML_EXEMPT} */}}",
+        "<article dangerouslySetInnerHTML={{ __html: compiled }} />",
+    )
+
+
+def test_the_dispatcher_reaches_react_raw_html_on_jsx() -> None:
+    rules = [
+        v.rule
+        for v in check_source_file(
+            Path("Post.jsx"), ["<div dangerouslySetInnerHTML={{ __html: body }} />"], CheckConfig(), {}, Path(".")
+        )
+    ]
+    assert REACT_RAW_HTML_RULE in rules
 
 
 if __name__ == "__main__":

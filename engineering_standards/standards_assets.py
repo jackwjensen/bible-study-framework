@@ -54,6 +54,7 @@ import re
 from pathlib import Path
 from typing import Iterable
 
+from standards_build_output import is_build_output_directory
 from standards_core import CheckConfig, Violation, warn_unreadable
 from standards_exemptions import line_exemption_reason
 from standards_tree import walk_repository
@@ -157,8 +158,16 @@ def check_unversioned_assets(repo_root: Path, config: CheckConfig) -> Iterable[V
     """
     _ = config  # no per-repo flag: a fixed address is answered beside the reference
     for dirpath, dirnames, filenames in walk_repository(repo_root):
-        dirnames[:] = [d for d in dirnames if d.casefold() not in PRUNED_DIRECTORIES]
         directory = Path(dirpath)
+        # A framework's build output is pruned too, whether or not git ignores it: a committed
+        # Next static export put 2,775 findings on `_next/static` chunks whose names ARE their
+        # hashes (2026-12-18). That the folder is committed at all is build-output-tracked's
+        # finding, once, rather than one per chunk here.
+        dirnames[:] = [
+            d
+            for d in dirnames
+            if d.casefold() not in PRUNED_DIRECTORIES and not is_build_output_directory(directory / d)
+        ]
         if _is_bundler_input(filenames):
             continue
         for filename in filenames:

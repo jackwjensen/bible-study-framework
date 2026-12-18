@@ -1,5 +1,14 @@
 #!/usr/bin/env python3
-"""`gitignore-missing`: the build output and secrets a repository must never version.
+"""`gitignore-missing`: the build output and secrets a repository must never version -- and
+`gitignore-build-recipe`, its mirror: the recipe a repository must ALWAYS version.
+
+Rules here: gitignore-missing, gitignore-build-output, gitignore-build-recipe.
+
+THE MIRROR (2026-12-18). Everything else here asks "is something ignored that should be?";
+the recipe rule asks the opposite, "is something ignored that must not be?". An external audit
+found a vendor repository whose .gitignore hid its Dockerfile and `.gitlab-ci.yml` -- the build
+existed on the vendor's disk only, and the GitLab project had run zero pipelines. A whole-tree
+scan read nothing wrong, because no rule here had ever asked the second question.
 
 Split out of standards_layout.py on 2026-09-03, when adopting `ruff format` expanded that
 file past the pack's own 500-line limit. The seam was already drawn -- the file carried a
@@ -20,7 +29,10 @@ import re
 from pathlib import Path
 from typing import Iterable
 
+from standards_build_output import build_output_directories, next_projects
 from standards_core import CheckConfig, Violation, warn_unreadable
+from standards_exemptions import line_exemption_reason
+from standards_git import ignore_matches, ignored_entries
 
 # `[Bb]in/` -- the casing form Visual Studio's own template writes. Collapsed to its first
 # letter so it compares equal to a plain `bin/`. Only two-character classes are handled:
@@ -167,6 +179,105 @@ def repository_artifacts(repo_root: Path) -> set[str]:
     return found
 
 
+def next_requirements(repo_root: Path) -> list[Requirement]:
+    """One requirement per Next build-output directory, accepting the bare name or its path.
+
+    A monorepo's `web/.next` is satisfied by `.next` (matches at any depth) or `web/.next`, but
+    not by a root-anchored `/.next`, which `normalised_ignore_patterns` folds to the same text --
+    an accepted imprecision, in the direction of silence, shared with every other requirement.
+    """
+    requirements: list[Requirement] = []
+    for project in next_projects(repo_root):
+        for directory in build_output_directories(project):
+            relative = directory.relative_to(repo_root).as_posix()
+            requirements.append(
+                Requirement(
+                    f"{relative}/",
+                    {directory.name, relative},
+                    "Next.js build output: regenerated on every build, and a static export "
+                    "carries every build-time value into history",
+                )
+            )
+    return requirements
+
+
+# The files that BUILD and SHIP the repository. Ignoring one means a clean clone cannot be built
+# or deployed the way the original checkout is -- the recipe exists on one disk and nowhere else.
+# Found 2026-12-18 in a vendor's repository: its .gitignore hid `Dockerfile` and `.gitlab-ci.yml`,
+# and the GitLab project had run zero pipelines. Root-level names are asked hypothetically (would
+# git ignore one here?); a present file of the same name anywhere is asked as found.
+#
+# `docker-compose.override.yml` is deliberately absent: it is per-developer BY DESIGN, and
+# ignoring it is the correct practice, not a hidden recipe.
+BUILD_RECIPES = (
+    "Dockerfile",
+    "docker-compose.yml",
+    "docker-compose.yaml",
+    "docker-compose.production.yml",
+    "compose.yml",
+    "compose.yaml",
+    ".gitlab-ci.yml",
+    ".github/workflows/ci.yml",
+    "Jenkinsfile",
+    "azure-pipelines.yml",
+    "bitbucket-pipelines.yml",
+)
+RECIPE_NAMES = frozenset(Path(recipe).name.casefold() for recipe in BUILD_RECIPES) | {"dockerfile"}
+RECIPE_RULE = "gitignore-build-recipe"
+
+
+def _recipe_candidates(repo_root: Path) -> list[str]:
+    """The root-level recipe names, plus every recipe-named file git ignores in the tree.
+
+    The second half comes from git's own list of ignored, untracked entries -- the exact set of
+    files this checkout has and a clone would not. A wholly ignored directory (a nested worktree,
+    `node_modules/`) arrives as one entry and is never entered, so its recipes are not this
+    repository's and never named here.
+    """
+    candidates = dict.fromkeys(BUILD_RECIPES)
+    for entry in sorted(ignored_entries(repo_root)):
+        name = entry.name.casefold()
+        if entry.is_file() and (name in RECIPE_NAMES or name.startswith("dockerfile.")):
+            candidates.setdefault(entry.relative_to(repo_root).as_posix())
+    return list(candidates)
+
+
+def check_hidden_build_recipe(repo_root: Path, config: CheckConfig) -> Iterable[Violation]:
+    """Flag a .gitignore line that hides a Dockerfile, a compose file or CI configuration.
+
+    Git answers whether a line hides a recipe (standards_git.ignore_matches): negation, `**`
+    and nested ignore files are its rules. Line-exemptable on the .gitignore line, for the
+    rare recipe that genuinely must not travel -- and the reason says where it lives instead.
+    """
+    if not config.check_gitignore:
+        return
+    matches = ignore_matches(repo_root, _recipe_candidates(repo_root))
+    if not matches:
+        return
+    for recipe, match in sorted(matches.items()):
+        source = repo_root / match.source
+        try:
+            lines = source.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError as error:
+            warn_unreadable(source, error, f"{RECIPE_RULE} could not read the exemption here")
+            lines = []
+        if line_exemption_reason(lines, match.line - 1, RECIPE_RULE):
+            continue
+        yield Violation(
+            path=source,
+            line=match.line,
+            rule=RECIPE_RULE,
+            message=(
+                f"`{match.pattern}` makes git ignore `{recipe}`, which builds or ships this "
+                f"repository. A clean clone then cannot be built or deployed the way this "
+                f"checkout is: the recipe exists on one disk, CI never sees it, and nobody "
+                f"reviews its changes. Remove the line and commit the file; keep a machine's "
+                f"own values in a gitignored .env it reads. If it genuinely must not travel, "
+                f"say where it lives instead: `# standards: {RECIPE_RULE} exempt -- <why>`."
+            ),
+        )
+
+
 def check_gitignore(repo_root: Path, config: CheckConfig) -> Iterable[Violation]:
     """Flag generated output and secrets that version control would otherwise take.
 
@@ -208,6 +319,10 @@ def check_gitignore(repo_root: Path, config: CheckConfig) -> Iterable[Violation]
     # "Open Folder" gets one too, and nothing in its stack would have asked for the line.
     if (repo_root / ".vs").is_dir() and VISUAL_STUDIO_STATE not in required:
         required.append(VISUAL_STUDIO_STATE)
+
+    # Next.js, per project: `.next/` always, the static export's `out/` when it exports. An
+    # external audit found a vendor's `out/` committed (2026-12-18) -- see standards_build_output.
+    required.extend(next_requirements(repo_root))
 
     if not gitignore.is_file():
         yield Violation(

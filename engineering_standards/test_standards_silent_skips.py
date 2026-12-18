@@ -75,6 +75,17 @@ ALLOWED_SILENT = {
     # falls back to walking the tree, on the stated grounds that a slightly generous answer
     # beats refusing to resolve anything. The handling is deliberate and adjacent.
     ("standards_symbols.py", "return None"),
+    # A pack module that `ast.parse` rejects is a module CPython cannot import either, so the
+    # pack's own pytest fails at COLLECTION -- louder than any finding, and before this rule's
+    # result could matter. Saying "pack-writer-newline could not check this file" would
+    # attach a newline complaint to a syntax error and point the reader at the wrong thing.
+    # The quiet direction is safe here because the loud one is already guaranteed elsewhere.
+    ("standards_pack_writers.py", "continue"),
+    # A `docker run` argument line shlex cannot split has unbalanced quoting -- which the
+    # shell running that CI step cannot split either, so the step itself fails loudly on the
+    # first run. No file went unread: the workflow was read, and this one command names no
+    # image anybody could pin. Same answer split_image gives a `$IMAGE` reference.
+    ("standards_deps_docker_run.py", "return None"),
 }
 
 

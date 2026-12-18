@@ -96,7 +96,7 @@ def warning(repo_root: Path, environment: dict | None = None) -> str | None:
             "\n"
             f"               git config core.hooksPath {shipped}\n"
             "\n"
-            "           (informational -- CI still enforces the same gates on every branch push)"
+            "           (informational -- CI still enforces the same gates on pull requests and master)"
         )
 
     if not (repo_root / configured).is_dir():
@@ -107,7 +107,7 @@ def warning(repo_root: Path, environment: dict | None = None) -> str | None:
             "\n"
             f"               git config core.hooksPath {shipped}\n"
             "\n"
-            "           (informational -- CI still enforces the same gates on every branch push)"
+            "           (informational -- CI still enforces the same gates on pull requests and master)"
         )
 
     return None

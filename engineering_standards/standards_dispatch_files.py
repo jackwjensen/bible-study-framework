@@ -25,6 +25,7 @@ from collections.abc import Callable, Iterable
 from itertools import chain
 from pathlib import Path
 
+from standards_advisories import check_advisories
 from standards_checks import (
     check_compose_container_names,
     check_compose_ports,
@@ -44,6 +45,7 @@ from standards_config import CheckConfig
 from standards_core import Violation
 from standards_deps_pinning import check_unpinned_dependencies
 from standards_ef_provider import check_ef_core_support, check_ef_provider_support
+from standards_gitlab import check_gitlab_deploy_gate
 from standards_node_support import check_node_runtime_support
 from standards_packages import check_dependency_holdback, check_package_wildcards
 from standards_php_support import check_php_support
@@ -55,6 +57,7 @@ from standards_scope import (
     DEPENDABOT_FILENAME,
     DEPENDENCY_MANIFEST_FILENAME,
     DOCKERFILE_FILENAME,
+    GITLAB_CI_FILENAME,
     NVMRC_FILENAME,
     PACKAGE_JSON_FILENAME,
     PROJECT_FILENAME,
@@ -68,6 +71,7 @@ from standards_versions import (
     check_ci_toolchain,
     check_dotnet_runtime_support,
 )
+from standards_workflow_permissions import check_workflow_permissions
 
 Rules = Iterable[Violation]
 
@@ -196,6 +200,12 @@ def _config_file(path: Path, lines: list[str], config: CheckConfig, repo_root: P
     return ()
 
 
+def _gitlab_ci(path: Path, lines: list[str], config: CheckConfig, repo_root: Path) -> Rules:
+    """A GitLab pipeline: deploy-gate in GitLab's semantics, gated like the GitHub dialect."""
+    if config.check_compose_conventions:
+        yield from check_gitlab_deploy_gate(path, lines)
+
+
 def _workflow(path: Path, lines: list[str], config: CheckConfig, repo_root: Path) -> Rules:
     if config.check_compose_conventions:
         yield from check_deploy_gate(path, lines)
@@ -207,6 +217,9 @@ def _workflow(path: Path, lines: list[str], config: CheckConfig, repo_root: Path
     # Ungated for the same reason: an unpulled image is an unpatched one, which is a security
     # property and not a convention.
     yield from check_deploy_pull(path, lines)
+    # Ungated: what the job token may do is the same kind of fact -- every job here runs code a
+    # branch can change.
+    yield from check_workflow_permissions(path, lines)
     # Not gated either: an out-of-date action has nothing to do with the deployment contract,
     # and a repo that opts out of compose rules still runs CI.
     yield from check_action_versions(path, lines)
@@ -257,6 +270,7 @@ DISPATCH: tuple[tuple[Matcher, Handler], ...] = (
     (lambda path, root: bool(DEPENDENCY_MANIFEST_FILENAME.match(path.name)), _dependency_manifest),
     (lambda path, root: bool(CONFIG_FILENAME.match(path.name)), _config_file),
     (is_workflow, _workflow),
+    (lambda path, root: bool(GITLAB_CI_FILENAME.match(path.name)), _gitlab_ci),
 )
 
 
@@ -272,5 +286,16 @@ def non_source_rules(path: Path, lines: list[str], config: CheckConfig, repo_roo
             # dependency-unpinned beside EVERY handler rather than inside each: whether a file
             # declares versions is decided by the shared reader, not by which row matched, so
             # a new manifest type cannot be added here with the pin check quietly missing.
-            return chain(check_unpinned_dependencies(path, lines, repo_root), handler(path, lines, config, repo_root))
+            #
+            # dependency-advisory rides beside it for exactly that reason. The two ask different
+            # questions of one parse -- "is this one release?" and "is that release one a
+            # published advisory names as exploitable?" -- and the four repositories that
+            # pinned a vulnerable nginx declared it in a Dockerfile, a compose override and a
+            # workflow between them. Wiring it per handler instead would have reached whichever
+            # of those three somebody remembered.
+            return chain(
+                check_unpinned_dependencies(path, lines, repo_root),
+                check_advisories(path, lines, repo_root),
+                handler(path, lines, config, repo_root),
+            )
     return None

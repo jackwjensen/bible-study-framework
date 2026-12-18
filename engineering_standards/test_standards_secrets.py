@@ -32,6 +32,7 @@ from standards_scope import should_check  # noqa: E402
 from standards_secrets import (  # noqa: E402
     SECRET_RULE,
     check_committed_credentials,
+    is_never_read,
     is_placeholder,
     known_format,
 )
@@ -262,6 +263,43 @@ def test_dotenv_example_is_read_normally_rather_than_refused() -> None:
     is exactly why a real value hiding in it is worth catching."""
     assert not found(".env.example", "SMTP_PASSWORD=")
     assert found(".env.example", "SMTP_PASSWORD=Sommer2026!")
+
+
+def test_every_copy_of_dotenv_is_never_read() -> None:
+    """The 2026-12-18 scan: `.env.staging` and `.env.bak` were opened and read like config."""
+    for name in (".env.staging", ".env.prod", ".env.bak-staging", ".env.test", ".ENV.LOCAL"):
+        assert is_never_read(Path(name)), f"{name} would be opened"
+        assert found(name), f"{name} was not reported by name"
+
+
+def test_dotenv_templates_stay_readable() -> None:
+    for name in (".env.example", ".env.sample", ".env.template", ".env.dist"):
+        assert not is_never_read(Path(name)), f"{name} is a committed template and must be read"
+
+
+def test_key_material_is_reported_by_name_unread() -> None:
+    for name in ("server.key", "cert.pfx", "signing.p12", "release.keystore", "app.jks", "id_rsa",
+                 "id_ed25519", "dev-seed-users.secret.json", "secrets.json", "credentials.json"):  # fmt: skip
+        assert is_never_read(Path(name)), f"{name} would be opened"
+        message = found(name)
+        assert message and "private key" in message[0], f"{name} was not reported as key material"
+
+
+def test_public_keys_and_certificates_are_not_key_material() -> None:
+    for name in ("id_rsa.pub", "ca-bundle.pem", "server.crt", "keys.json", "monkey.txt"):
+        assert not is_never_read(Path(name)), f"{name} is not a secret by its name"
+
+
+def test_a_binary_keystore_is_in_scope_and_reaches_the_rule() -> None:
+    with tempfile.TemporaryDirectory() as tree:
+        root = Path(tree)
+        path = root / "certs" / "site.pfx"
+        path.parent.mkdir()
+        path.write_bytes(b"\x30\x82\x0a\x00binary")
+        assert should_check(path, root, CheckConfig()), "a .pfx must be in scope to be reported"
+        assert read_source_lines(path) == [], "the reader opened a keystore"
+        rules = [v.rule for v in check_source_file(path, [], CheckConfig(), {}, root)]
+        assert SECRET_RULE in rules
 
 
 # ---- scope and dispatch ----------------------------------------------------------------------

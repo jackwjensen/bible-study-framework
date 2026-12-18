@@ -59,6 +59,19 @@ The judgment the scanner cannot make:
   change and should read like one in the diff; a test changed to stop failing is a defect
   being filed away.
 
+## A bug fix carries the test that would have caught it
+
+**Every bug fix adds a test that fails on the code before the fix and passes after it.** Run
+it against the unfixed code first: a regression test nobody has seen fail has not been shown
+to catch anything. Drive it through the path the defect was actually hit on, not through a
+helper the fix happened to touch, and name it for the behaviour that was wrong.
+`test_consent_survives_a_lying_isatty` is one: `isatty()` claimed a terminal where there was
+none, and the consent prompt raised `EOFError` instead of refusing.
+
+This is prose because no scanner can tell a bug fix from any other change; it is judged on
+the diff at review. Where a defect genuinely cannot be reproduced in a test — a timing fault,
+a third party's outage — the commit message says so and names what guards it instead.
+
 ## A module that cannot be imported cannot be tested
 
 Both of these surfaced the first time allegroit-dk's modules were covered (2026-09-01), and

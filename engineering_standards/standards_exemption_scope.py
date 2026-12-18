@@ -47,7 +47,9 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Iterable, Optional
 
+from standards_advisories import ADVISORY_RULE
 from standards_assets import RULE as ASSET_UNVERSIONED_RULE
+from standards_auth import JWT_RULE, OPTIONAL_CHECK_RULE, OTP_RULE, PASSWORD_LITERAL_RULE
 from standards_client_address import CLIENT_ADDRESS_RULE
 from standards_concurrency import BULK_RULE, RETRY_RULE
 from standards_constants import DUPLICATED_LITERAL_RULE, ENVIRONMENT_LITERAL_RULE
@@ -69,15 +71,19 @@ from standards_exemptions import (
     line_marker_starts,
     wrapped_reason,
 )
-from standards_injection import PHP_EVAL_RULE
+from standards_gitignore import RECIPE_RULE
+from standards_injection import PHP_EVAL_RULE, REACT_RAW_HTML_RULE
 from standards_injection import RULE as JS_EVAL_RULE
 from standards_jobs import SWALLOWS_RULE
+from standards_machine_paths import RULE as MACHINE_PATH_RULE
 from standards_node_support import NODE_CONSISTENCY_RULE, NODE_RULE
+from standards_pack_writers import RULE as PACK_WRITER_RULE
 from standards_packages import WILDCARD_RULE
 from standards_paging import PAGING_RULE
 from standards_php_support import PHP_CONSISTENCY_RULE, PHP_RULE
 from standards_python_consistency import CONSISTENCY_RULE as PYTHON_CONSISTENCY_RULE
 from standards_python_support import PYTHON_RULE
+from standards_request_trust import MASS_ASSIGNMENT_RULE, ROLE_RULE, SSRF_RULE
 from standards_rules import LENGTH_RULE as RULES_FILE_LENGTH_RULE
 from standards_runner import RUNNER_RULE
 from standards_secrets import SECRET_RULE
@@ -93,6 +99,7 @@ from standards_tls import TLS_RULE
 from standards_user_errors import TECHNICAL_ERROR_RULE
 from standards_versions import RULE as ACTION_VERSION_RULE
 from standards_versions import RUNTIME_RULE, TOOLCHAIN_RULE
+from standards_workflow_permissions import WORKFLOW_PERMISSIONS_RULE
 from standards_write_results import RULE as WRITE_RESULT_RULE
 
 INERT_RULE = "exemption-inert"
@@ -118,6 +125,9 @@ FILE_SCOPED_TAGS = frozenset(
         # pack needs one: a file whose subject IS the marker syntax quotes inert markers as
         # fixtures. Without it, this module and its suite would report themselves.
         INERT_RULE,
+        # Both scopes, like CORS and TLS: a file whose subject IS machine paths (its own tests,
+        # a page documenting a Windows install) needs the file-wide form, everything else one line.
+        MACHINE_PATH_RULE,
         PAGING_RULE,
         RETRY_RULE,
         RULES_FILE_LENGTH_RULE,
@@ -159,6 +169,11 @@ FILE_SCOPED_TAGS = frozenset(
 LINE_SCOPED_TAGS = frozenset(
     {
         ACTION_VERSION_RULE,
+        # Line-scoped and not file-scoped, by this registry's own test: one compose file
+        # routinely holds several images, and the OpenResty case is precisely a legitimate
+        # exception sitting beside pins that must still be judged. A header marker would
+        # excuse the whole stack, which is the shape this registry exists to refuse.
+        ADVISORY_RULE,
         ASSET_UNVERSIONED_RULE,
         BULK_RULE,
         CLIENT_ADDRESS_RULE,
@@ -170,13 +185,28 @@ LINE_SCOPED_TAGS = frozenset(
         EF_PROVIDER_RULE,
         ENVIRONMENT_LITERAL_RULE,
         JS_EVAL_RULE,
+        MACHINE_PATH_RULE,
         MOJIBAKE_RULE,
         NODE_RULE,
         PHP_EVAL_RULE,
         PHP_RULE,
         PYTHON_RULE,
+        REACT_RAW_HTML_RULE,
+        RECIPE_RULE,
+        # The audit families of 2026-12-18: per expression, so line-scoped only.
+        JWT_RULE,
+        MASS_ASSIGNMENT_RULE,
+        OPTIONAL_CHECK_RULE,
+        OTP_RULE,
+        PASSWORD_LITERAL_RULE,
+        ROLE_RULE,
+        SSRF_RULE,
         RETRY_RULE,
         RUNNER_RULE,
+        # Line-scoped rather than file-scoped because one module can hold both a write of a
+        # file the consuming repo commits and a write of a cache outside any repository; a
+        # header marker would excuse both, and the second is the only legitimate one.
+        PACK_WRITER_RULE,
         RUNTIME_RULE,
         SECRET_RULE,
         SEEDED_RULE,
@@ -190,6 +220,7 @@ LINE_SCOPED_TAGS = frozenset(
         TOOLCHAIN_RULE,
         UNPINNED_RULE,
         WILDCARD_RULE,
+        WORKFLOW_PERMISSIONS_RULE,
         WRITE_RESULT_RULE,
         # The four toolchain-consistency rules reach the reader as `toolchain.rule`, an
         # attribute of the Toolchain each of them declares. Nothing textual could resolve

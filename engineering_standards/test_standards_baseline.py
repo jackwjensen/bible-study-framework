@@ -308,3 +308,21 @@ def test_an_empty_suppressions_file_reports_nothing(tmp_path: Path) -> None:
     check = run_scanner(tmp_path)
 
     assert "eslint-suppressed" not in check.stdout
+
+
+def test_the_baseline_is_written_with_lf_on_every_platform(tmp_path: Path) -> None:
+    """On the BYTES, because `written_baseline` above cannot see this.
+
+    Both readers in this file go through `read_text` and `json.loads`, which translate or
+    ignore newlines, so a baseline written entirely in CRLF reads back identical. The
+    baseline is a file the pack writes into a consumer repository and that repository
+    commits; a CRLF blob there shows as modified with byte-identical content and aborts a
+    merge on nothing. The sibling case is
+    `test_the_record_is_written_with_lf_on_every_platform` in test_standards_deps_record.py
+    -- the pack has exactly two writers of committed files, and both had it wrong.
+    """
+    make_repo(tmp_path)
+
+    assert run_scanner(tmp_path, "--write-baseline", "--baseline-consent").returncode == 0
+
+    assert b"\r" not in (tmp_path / ".standards-baseline.json").read_bytes()

@@ -13,9 +13,9 @@ working tree for a day, because the gate required whole-repo green, and a `git c
 over `git diff --name-only` destroyed every one of them. Nothing was staged, so nothing was
 recoverable. A gate that checks what you are committing lets the clean half land today.
 
-Wider verification still happens: at push (the per-file rules on what changed since trunk, the
-repository rules over the whole repo, build and tests), and in CI, which checks the whole tree
-on every branch push. See standards_gates.py.
+Wider verification still happens: at a push to master (the per-file rules on what changed since
+trunk, the repository rules over the whole repo, build and tests), and in CI, which checks the
+whole tree on every pull request and push to master. See standards_gates.py.
 
 WHAT THIS READS, AND THE ONE CAVEAT. `staged_files` names the paths in the index; the
 scanner then reads those files from the WORKING TREE, not from the index. The two agree
@@ -42,6 +42,7 @@ from __future__ import annotations
 import os
 import subprocess
 from pathlib import Path
+from typing import NamedTuple
 
 GIT_TIMEOUT_SECONDS = 30
 
@@ -50,17 +51,70 @@ GIT_TIMEOUT_SECONDS = 30
 STAGED_DIFF_FILTER = "ACMR"
 
 
+# The variables that tell git WHICH repository it is in -- exactly `git rev-parse
+# --local-env-vars` (git 2.56). A hook inherits them from git ("exported so that Git commands
+# run by the hook can correctly locate the repository", githooks(5)), and so does every gate the
+# hook starts.
+#
+# WHY THE GATES MUST NOT INHERIT THEM (2026-12-18). A push from a LINKED WORKTREE exports an
+# ABSOLUTE `GIT_DIR` (`.git/worktrees/<name>`); a plain checkout exports the relative `.git`,
+# which `git -C <tmp>` resolves harmlessly inside the temp directory. So the pack's own tests
+# that build a throwaway repository -- `git -C <tmp> init`, `config user.email`, `commit` --
+# ran against the REAL repository instead: they set `core.bare=true` and a test identity in its
+# shared config (breaking every other checkout of it) and committed a one-file tree onto the
+# branch being pushed. Nothing a test writes to a temp directory should be able to reach the
+# repository under test, and a gate is a test run, not a git command of the hook's own.
+REPOSITORY_ENVIRONMENT = frozenset(
+    {
+        "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+        "GIT_CONFIG",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_CONFIG_COUNT",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_IMPLICIT_WORK_TREE",
+        "GIT_GRAFT_FILE",
+        "GIT_INDEX_FILE",
+        "GIT_NO_REPLACE_OBJECTS",
+        "GIT_REPLACE_REF_BASE",
+        "GIT_PREFIX",
+        "GIT_SHALLOW_FILE",
+        "GIT_COMMON_DIR",
+    }
+)
+
+
+def gate_environment(environment: dict[str, str] | None = None) -> dict[str, str]:
+    """This process's environment minus the variables that pin git to one repository.
+
+    `GIT_CONFIG_KEY_n` / `GIT_CONFIG_VALUE_n` go with `GIT_CONFIG_COUNT`: without the count git
+    ignores them, but they are dropped too so no half of a `-c` option survives.
+    """
+    source = os.environ if environment is None else environment
+    return {
+        name: value
+        for name, value in source.items()
+        if name.upper() not in REPOSITORY_ENVIRONMENT
+        and not name.upper().startswith(("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"))
+    }
+
+
 def _run_git(
     root: Path,
     arguments: list[str],
     stdin: str | None = None,
     environment: dict[str, str] | None = None,
+    answers: tuple[int, ...] = (0,),
 ) -> str | None:
     """Stdout of a git command, or None if git could not answer.
 
     None and "" mean different things and the callers depend on the difference: "" is a
     real answer (nothing staged), None is "no git here" (not a repository, git not
     installed, a broken index). Collapsing them would turn "cannot tell" into "clean".
+
+    `answers` names the exit codes that ARE an answer. `check-ignore` exits 1 for "nothing
+    here is ignored", which is the commonest answer it gives, not a failure.
     """
     try:
         completed = subprocess.run(  # noqa: S603  (fixed argv, shell=False)
@@ -80,7 +134,7 @@ def _run_git(
     except OSError, subprocess.SubprocessError:
         return None
 
-    if completed.returncode != 0:
+    if completed.returncode not in answers:
         return None
     return completed.stdout
 
@@ -235,6 +289,64 @@ def versioned_files(root: Path) -> list[str] | None:
     if output is None:
         return None
     return list(dict.fromkeys(name for name in output.split("\0") if name))
+
+
+def tracked_under(root: Path, relative_directory: str) -> list[str] | None:
+    """Root-relative paths git TRACKS under one directory -- committed, whatever .gitignore
+    says now. None when git cannot be asked."""
+    output = _run_git(root, ["ls-files", "--cached", "-z", "--", relative_directory])
+    if output is None:
+        return None
+    return [name for name in output.split("\0") if name]
+
+
+def remote_urls(root: Path) -> list[str] | None:
+    """Every configured remote's URL. [] for a repository with none; None when git cannot be
+    asked. `--get-regexp` exits 1 when nothing matches, which is the no-remote answer."""
+    output = _run_git(root, ["config", "--get-regexp", r"^remote\..*\.url$"], answers=(0, 1))
+    if output is None:
+        return None
+    return [line.split(" ", 1)[1] for line in output.splitlines() if " " in line]
+
+
+class IgnoreMatch(NamedTuple):
+    """Which committed ignore file hides a path, and on which line."""
+
+    source: str
+    line: int
+    pattern: str
+
+
+def ignore_matches(root: Path, relative_paths: list[str]) -> dict[str, IgnoreMatch] | None:
+    """For each path a REPOSITORY ignore file hides, the line that hides it.
+
+    Git does the matching, for the reason `eol_attributes` gives: precedence, negation, `**`
+    and every nested `.gitignore` are its rules, and a second implementation agrees until the
+    day it does not. `--no-index` asks about the pattern even for a path that is tracked or
+    absent, which is the question -- "would a clean clone carry this?". A NEGATED match means
+    the path is re-admitted, so it is not a hit. The developer's global excludes file is
+    switched off, and matches from `.git/info/exclude` dropped: both live on ONE machine, so
+    neither decides what a clone holds. None when git cannot be asked.
+    """
+    if not relative_paths:
+        return {}
+    output = _run_git(
+        root,
+        ["-c", f"core.excludesFile={os.devnull}", "check-ignore", "--no-index", "-v", "-z", "--stdin"],
+        stdin="".join(f"{path}\0" for path in relative_paths),
+        answers=(0, 1),
+    )
+    if output is None:
+        return None
+    # `-v -z` output is flat quadruples: source NUL line NUL pattern NUL path NUL.
+    fields = output.split("\0")
+    matches: dict[str, IgnoreMatch] = {}
+    for index in range(0, len(fields) - 3, 4):
+        source, line, pattern, path = fields[index : index + 4]
+        if pattern.startswith("!") or Path(source).name != ".gitignore":
+            continue
+        matches[path] = IgnoreMatch(source, int(line), pattern)
+    return matches
 
 
 # Attribute sources that live on ONE machine and travel with no clone. A user's global

@@ -119,6 +119,26 @@ def test_naming_the_module_only_in_docs_does_not_count():
 # ---- tests-uncovered-module: it stays quiet ---------------------------------------------
 
 
+def test_a_path_the_repo_excludes_by_configuration_is_not_judged():
+    """excludePathFragments is the repo's stated decision about whose code a path holds --
+    e.g. a WordPress plugin committed verbatim because production cannot install plugins.
+    Every other rule honours it through should_check; this repo-level walk must too.
+    Found 2026-11-30: kobborganalyzer.dk's push was refused over the vendored LiteSpeed
+    Cache plugin that its .standards.json excluded."""
+    with repo() as root:
+        write(root, "wp-content/plugins/vendored-plugin/cli/crawler.php", MODULE)
+        write(root, "lib/fixturemod.php", MODULE)
+        config = CheckConfig(extra_excluded_fragments=("wp-content/plugins/vendored-plugin/",))
+        assert [v.path.name for v in covered(root, config)] == ["fixturemod.php"]
+
+
+def test_a_generated_minified_file_is_not_judged():
+    """`.min.js` is skipped by name everywhere else (should_check); nobody writes tests for it."""
+    with repo() as root:
+        write(root, "assets/js/js_delay.min.js", "function fixtureDelay(){return 1}\n")
+        assert covered(root) == []
+
+
 def test_a_module_named_by_its_stem_is_covered():
     with repo() as root:
         write(root, "lib/fixturemod.php", MODULE)

@@ -15,6 +15,13 @@ the package rule (standards_deps_lines).
 EF Core has no endoflife.date entry of its own and is mapped to .NET: an EF Core major tracks
 the .NET major, the same assumption the pack's EF_CORE_FLOOR = DOTNET_FLOOR already makes.
 
+So do Serilog's hosting packages (Jack, 2026-11-30). Serilog.Extensions.Hosting's readme: it
+"tracks the versioning and target framework support of its Microsoft.Extensions.Hosting
+dependency" -- pick the major matching the target framework. Judged by the package rule instead,
+their .NET 10 line read as due a year after its one release (InvoTrack's CI, 2026-11-30), while
+taking 11.x would have pulled .NET 11's Microsoft.Extensions and System.Text.Json into a .NET 10
+LTS app. Only the packages that track .NET are listed; the sinks and Serilog itself do not.
+
 Source of truth: engineering-standards/engineering_standards/standards_deps_lifecycle.py
 """
 
@@ -53,6 +60,15 @@ RUNNER_PRODUCTS = {
 }
 DOTNET_PACKAGE_PREFIXES = ("microsoft.aspnetcore.", "microsoft.entityframeworkcore", "microsoft.extensions.")
 DOTNET_TOOLS = frozenset({"dotnet-ef"})
+# Third-party packages whose major follows the .NET major they target (see the module docstring).
+DOTNET_TRACKING_PACKAGES = frozenset(
+    {
+        "serilog.aspnetcore",
+        "serilog.extensions.hosting",
+        "serilog.extensions.logging",
+        "serilog.settings.configuration",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -73,7 +89,9 @@ def product_for(dependency: Dependency) -> str | None:
         return _docker_product(name)
     if dependency.ecosystem == DOTNET_SDK:
         return "dotnet"
-    if dependency.ecosystem == NUGET and (name.startswith(DOTNET_PACKAGE_PREFIXES) or name in DOTNET_TOOLS):
+    if dependency.ecosystem == NUGET and (
+        name.startswith(DOTNET_PACKAGE_PREFIXES) or name in DOTNET_TOOLS or name in DOTNET_TRACKING_PACKAGES
+    ):
         return "dotnet"
     return None
 

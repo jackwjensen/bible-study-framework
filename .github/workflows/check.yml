@@ -46,6 +46,9 @@ jobs:
           # Full history: the scanner-tests step diffs `before` against HEAD, and the
           # pay-down check diffs the branch against `origin/main`.
           fetch-depth: 0
+          # Nothing in this job pushes, and it runs the branch's own code: leave no token
+          # in .git/config for that code to find.
+          persist-credentials: false
 
       # The head commit's `Deploy-Hold:` TRAILER, not a substring of its message: a commit
       # that only mentions the word is not held.
@@ -65,10 +68,9 @@ jobs:
 
       # From the pack's own declaration, never versions typed here: `verify.py --strict`
       # turns a skipped gate into a failure, and the scanner's self-tests need pytest.
+      # No `pip install --upgrade pip`: that installs an unpinned pip on every run.
       - name: Install the gate's own tools
-        run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r engineering_standards/requirements.txt
+        run: python -m pip install -r engineering_standards/requirements.txt
 
       # The scanner's own cases, over the directory, never a list of test files. Runs on every
       # push to main, on workflow_dispatch, on a new branch's first push, and otherwise only
@@ -106,7 +108,7 @@ jobs:
       - name: Tooling tests
         run: |
           set -e
-          for test in test_study_text.py test_study_sections.py test_packs.py \
+          for test in test_study_frontmatter.py test_study_text.py test_study_sections.py test_packs.py \
                       test_sync.py test_sync_login.py test_sync_names.py; do
             echo "::group::$test"
             python "$test"

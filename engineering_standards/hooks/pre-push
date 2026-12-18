@@ -2,10 +2,17 @@
 # The fast local stage: the source-limit scan scoped to what changed since trunk, then
 # build, type-check, lint, tests.
 #
-# A push is no longer the deploy (Jack, 2026-11-17): work moves to branches, a branch push
-# deploys nothing, and CI runs the full gate -- the dependency gate and the whole-tree scan
-# included -- on every branch push and blocks the deploy. So this hook stays fast and the
-# slow, networked checks live in CI.
+# ONLY A PUSH TO TRUNK RUNS IT (Jack, 2026-11-18: "only commit, pr and push to master
+# activates the hooks"). A push to any other branch deploys nothing and is checked nowhere:
+# the work is gated when it is committed (pre-commit), when it is proposed (CI on the pull
+# request) and when it lands (this hook, then CI on the push to master, which blocks the
+# deploy). A branch push is a save point, and charging it a build and a test run is what made
+# people reach for --no-verify. The slow, networked checks -- the dependency gate and the
+# whole-tree scan -- live in CI.
+#
+# Trunk is `master` or `main`, the same two names standards_git.trunk_ref() accepts. Git hands
+# this hook one line per ref on stdin: `<local ref> <local sha> <remote ref> <remote sha>`. A
+# line deleting the remote ref carries an all-zero local sha and is not a push of code.
 #
 # Escape hatch:  SKIP_STANDARDS_GATE=1 git push ...     (or git push --no-verify)
 #
@@ -15,6 +22,24 @@ set -e
 
 HOOK_DIRECTORY=$(dirname "$0")
 
+PUSHES_TRUNK=
+while read -r LOCAL_REF LOCAL_SHA REMOTE_REF REMOTE_SHA; do
+    case "$REMOTE_REF" in
+        refs/heads/master|refs/heads/main)
+            case "$LOCAL_SHA" in
+                *[!0]*) PUSHES_TRUNK=1 ;;
+            esac
+            ;;
+    esac
+done
+
+if [ -z "$PUSHES_TRUNK" ]; then
+    # Said, not silent: "the gate passed" and "the gate did not run" must never look the same.
+    echo "standards: not a push to master, so the push gate did not run." >&2
+    echo "  It runs on the push to master; CI runs the full gate on the pull request and on master." >&2
+    exit 0
+fi
+
 "$HOOK_DIRECTORY/_verify.sh"
 
 # A repo that PUBLISHES Claude skills installs them into ~/.claude/skills here, because a
@@ -22,8 +47,8 @@ HOOK_DIRECTORY=$(dirname "$0")
 # the installed one silently rots. See engineering_standards/dev/sync_skills.py for the incident.
 #
 # Push is the right trigger, and `set -e` above is load-bearing: the sync only runs once the
-# gate has passed and the work is going out, so what gets installed is a verified, published
-# version rather than a half-finished working-tree edit.
+# gate has passed and the work is going out to master, so what gets installed is a verified,
+# published version rather than a half-finished working-tree edit or a branch nobody merged.
 #
 # Guarded on the script EXISTING rather than on the repo's name, so this stays generic: a
 # consuming repo has no engineering_standards/dev/ at all (sync_pack.py copies only the top

@@ -39,8 +39,10 @@ php:8.5-cli` inside a CI script is NOT read. It is a real environment -- the pac
 `ci/check-php.yml` lints with one, and a syntax check running on a different minor from the
 container is exactly the drift these rules exist for -- but `docker run` takes an arbitrary
 image and parsing it would flag `docker run mysql:8` and every other service a job starts.
-The pack's own templates are guarded by a test instead (see test_standards_php_support.py);
-a repo that adopts the pattern wants a reader with real argument parsing, not a guess.
+The pack's own templates are guarded by a test instead (see test_standards_php_support.py).
+Whether such an image is PINNED is a different question, asked of every image alike, and
+since 2026-12-18 it is read -- with real argument parsing -- by standards_deps_docker_run for
+`dependency-unpinned`; the floor stays out of it for the reason above.
 
 Source of truth: engineering-standards/engineering_standards/standards_php_support.py
 """

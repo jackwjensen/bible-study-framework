@@ -184,6 +184,8 @@ def test_a_verbatim_string_is_declined_rather_than_guessed() -> None:
             *CS_WORKER_HEAD,
             "        catch (Exception ex)",
             "        {",
+            # standards: absolute-machine-path exempt -- a C# verbatim-string fixture for the
+            # brace reader; no program reads this path, it is only the shape under test.
             '            var path = @"C:\\logs\\{worker}";',
             "        }",
             "}",

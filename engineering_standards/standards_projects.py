@@ -18,20 +18,35 @@ from __future__ import annotations
 import os
 import sys
 import tomllib
+from collections.abc import Iterator
 from pathlib import Path
 
 from standards_tree import walk_repository
 
-# How deep to look for a nested `pyproject.toml` or an EF `Migrations/` directory, and what
-# never to look inside. Shared with migrate.py, which discovers the same project shapes.
-PROJECT_SEARCH_DEPTH = 3
+# What never to look inside, in three kinds: dependency homes (`node_modules`, `.venv`,
+# `venv`, `site-packages`, `__pypackages__`, `vendor`, `.tox`), build output (`build`, `dist`,
+# `obj`, `bin`, `__pycache__`) and git's own database. A project marker inside any of them
+# belongs to somebody else: gating on a dependency's test suite would be absurd, and a
+# vendored package's `Migrations/` is not this repository's schema.
+#
+# `vendor`, `__pypackages__` and `.tox` arrived with the removal of the depth limit
+# (2026-11-23). While the walk stopped three levels down those trees were out of its reach by
+# accident -- right for the wrong reason, which stops being right the moment the reach grows.
+# A walk that goes all the way has to name them. They are the three the dev-only installer's
+# list already carried; dev/pack_manifest.py argues there why the two lists stay separate.
+#
+# NOT `packages`, deliberately: allegro-it-services keeps its own source in `packages/backend`,
+# so pruning that name would re-create the very bug this replaces, one level further up.
 VENDOR_DIRECTORIES = frozenset(
     {
         ".git",
         ".venv",
         "venv",
+        ".tox",
         "node_modules",
         "site-packages",
+        "__pypackages__",
+        "vendor",
         "__pycache__",
         "build",
         "dist",
@@ -39,6 +54,51 @@ VENDOR_DIRECTORIES = frozenset(
         "bin",
     }
 )
+
+
+def source_directories(repo_root: Path) -> Iterator[tuple[Path, list[str], list[str]]]:
+    """`walk_repository`, pruned of dependency and build trees: the repo's OWN directories.
+
+    THE ONE WALKER the discovery functions share, and the reason none of them has a depth
+    limit any more. They had `PROJECT_SEARCH_DEPTH = 3`, so a nested `pyproject.toml`,
+    `manage.py`, `alembic.ini` or EF `Migrations/` was found three levels down and no
+    further. That number was picked for the flat layouts this estate happened to have, and
+    nothing announced it when they stopped being flat.
+
+    WHAT A MISS COSTS HERE IS NOT A FINDING -- it is a GATE THAT NEVER RUNS. An undiscovered
+    project means its ruff, its pytest and its `ef model sync` do not execute, and the push
+    passes clean having checked nothing. `declared_tools` prints to stderr over a malformed
+    pyproject.toml precisely because the consequence is silently fewer gates; a pyproject.toml
+    nobody looked for deserves no less.
+
+    The same limit in its `*/*/migrations` form had already cost allegro-it-services its
+    migrations rule: 86 migrations across 11 Django apps at `packages/backend/apps/<app>/
+    migrations`, depth 5, measured 2026-11-23. Raising 3 to 5 would only move the cliff to the
+    next repo that nests one package deeper, so these walks are bounded by what they SKIP
+    instead -- the half that does not need revisiting per layout.
+
+    Pruning is also what keeps the unbounded walk cheap, and is why none of these uses
+    `rglob`: that descends into `node_modules` and `.venv`, tens of thousands of directories,
+    several holding a dependency's own `pyproject.toml`. The same shape measured 684
+    directories against 15,207 unpruned. `walk_repository` has already dropped `.git`, nested
+    repositories and everything git ignores, so `VENDOR_DIRECTORIES` is what remains for the
+    cases git cannot answer: an unreadable repository, or one that commits its dependencies.
+    """
+    for directory, subdirectories, filenames in walk_repository(repo_root):
+        # Prune IN PLACE. walk_repository yields os.walk's own list, which os.walk reads back
+        # to decide where it descends, so rebinding it would walk node_modules anyway.
+        subdirectories[:] = [name for name in subdirectories if name not in VENDOR_DIRECTORIES]
+        yield Path(directory), subdirectories, filenames
+
+
+def directories_holding(repo_root: Path, filename: str) -> list[Path]:
+    """Every directory at or under the root holding `filename`, at any depth.
+
+    The one definition, shared by `python_projects` here and by migrate.py's Django and
+    Alembic discovery -- which had its own copy of the walk, its own depth clamp and its own
+    prune, and so could drift from the gates that run against what it finds.
+    """
+    return sorted(here for here, _, filenames in source_directories(repo_root) if filename in filenames)
 
 
 def declared_tools(project: Path) -> dict:
@@ -66,22 +126,13 @@ def declared_tools(project: Path) -> dict:
 
 
 def python_projects(repo_root: Path) -> list[Path]:
-    """Every directory holding a `pyproject.toml`, root or nested.
+    """Every directory holding a `pyproject.toml`, root or nested, at any depth.
 
-    Walked with pruning rather than `rglob`, because `rglob` descends into `node_modules`
-    and `.venv` -- tens of thousands of directories, several of which contain a
-    `pyproject.toml` belonging to a dependency. Gating on a third-party package's test
-    suite would be absurd, and slow enough to notice.
+    Each one gets its own ruff and pytest gates, from its own virtualenv -- see
+    `python_interpreter`. A monorepo's backend therefore has to be FOUND for its gates to
+    exist at all, which is the reason `source_directories` no longer stops three levels down.
     """
-    found: list[Path] = []
-    for directory, subdirectories, filenames in walk_repository(repo_root):
-        here = Path(directory)
-        if len(here.relative_to(repo_root).parts) >= PROJECT_SEARCH_DEPTH:
-            subdirectories.clear()
-        subdirectories[:] = [name for name in subdirectories if name not in VENDOR_DIRECTORIES]
-        if "pyproject.toml" in filenames:
-            found.append(here)
-    return sorted(found)
+    return directories_holding(repo_root, "pyproject.toml")
 
 
 def entity_framework_projects(repo_root: Path) -> list[Path]:
@@ -96,16 +147,32 @@ def entity_framework_projects(repo_root: Path) -> list[Path]:
     .csproj one level down (InvoTrack/InvoTrack.csproj), so running at the root fails with
     "No project was found". Measured in InvoTrack on 2026-08-14 -- the first version of
     migrate.py did exactly that and reported a failure in a repo whose migrations were fine.
+
+    Nor is it always the parent of Migrations/: WAPPIT keeps them at
+    WAPPIT.Server/Data/Migrations, and `dotnet ef` run in Data/ failed the same way
+    (2026-11-17). So the project is the nearest folder upward, within the repo, that holds a
+    .csproj -- and the parent itself when none does, so a genuinely project-less tree still
+    fails loudly instead of being skipped.
+
+    At any depth, for `source_directories`' reason: a solution keeping its data project at
+    `src/Services/<service>/Data/Migrations` was past the old limit, and a repo whose
+    migrations are invisible to this gets no `ef model sync` check at all.
     """
-    projects: list[Path] = []
-    for directory, subdirectories, _ in walk_repository(repo_root):
-        here = Path(directory)
+    projects: set[Path] = set()
+    for here, subdirectories, _ in source_directories(repo_root):
         if "Migrations" in subdirectories and any((here / "Migrations").glob("*.cs")):
-            projects.append(here)
-        if len(here.relative_to(repo_root).parts) >= PROJECT_SEARCH_DEPTH:
-            subdirectories.clear()
-        subdirectories[:] = [name for name in subdirectories if name not in VENDOR_DIRECTORIES]
+            projects.add(_owning_project(here, repo_root))
     return sorted(projects)
+
+
+def _owning_project(folder: Path, repo_root: Path) -> Path:
+    """The nearest folder from `folder` up to the repo root that holds a .csproj, else `folder`."""
+    for candidate in (folder, *folder.parents):
+        if any(candidate.glob("*.csproj")):
+            return candidate
+        if candidate == repo_root:
+            break
+    return folder
 
 
 def python_interpreter(project: Path, repo_root: Path) -> str:

@@ -155,9 +155,18 @@ git config core.hooksPath engineering_standards/hooks
   outright, so the checker passes from a clean slate and any failure belongs to the change
   under test. When a file crosses 500 lines, name its second responsibility and split it —
   that is exactly how `study_corpus.py` and `study_sections.py` came out of `build_index.py`,
-  and `study_frontmatter.py` out of `study_corpus.py`.- `.claude/rules/` carries the judgment half, auto-loaded by path. It is copied verbatim from
+  and `study_frontmatter.py` out of `study_corpus.py`.
+- `.claude/rules/` carries the judgment half, auto-loaded by path. It is copied verbatim from
   the pack and covers stacks this repo does not use; that is deliberate — an edited copy would
   drift from its source, which is the failure the pack exists to prevent.
+  The rules the pack leaves to a per-repo call are settled here (2026-12-18), so a re-apply
+  need not reopen them: `session-authority.md` and `certificate-expiry.md` are taken (sync
+  signs in and holds an expiring token). Not taken: `data-access.md`, `data-integrity.md`
+  (no database), `ui-standards.md` (no lists or forms), `bot-defence.md` and
+  `access-control.md` (no server; the one listener is the sign-in's loopback callback,
+  guarded by its `state`), `payments.md` (no money) and `background-jobs.md` (nothing runs
+  outside the command that started it). No `.standards.json` keys apply either: no shipped
+  user docs, route inventory, persistence entry point or user-facing exception type.
 - **Work on a branch, never directly on `main`.** Every branch push runs the full check in
   GitHub Actions (`.github/workflows/check.yml`); merge into `main` only when the branch's
   run is green. There is no pull-request trigger, so a fork's contribution is checked once
@@ -167,7 +176,8 @@ git config core.hooksPath engineering_standards/hooks
 - CI runs the same standards check before the tooling tests and the corpus validation.
 
 **The tooling is mirrored, not shared** (see the note in `CONTRIBUTING.md`): these modules and
-their tests (`test_study_text.py`, `test_study_sections.py`, `test_packs.py` with
+their tests (`test_study_frontmatter.py`, `test_study_text.py`, `test_study_sections.py`,
+`test_packs.py` with
 `packs_testserver.py`), together with `packs_archive.py`, `packs_follow.py`, `packs_feed.py` and
 `user_secrets.py` (the per-user secret store `packs.py` and `sync_state.py` share), also live in
 Jack's private corpus repo, and the only intended difference is the `origin` author slot — `own`

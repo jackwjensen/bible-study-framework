@@ -38,13 +38,11 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from standards_gates import (  # noqa: E402  (path set above)
-    PROJECT_SEARCH_DEPTH,
-    VENDOR_DIRECTORIES,
+    directories_holding,
     entity_framework_projects,
     python_interpreter,
 )
 from standards_git import repository_root  # noqa: E402  (same reason)
-from standards_tree import walk_repository  # noqa: E402  (same reason)
 
 # Environment values that mean "this is not your laptop". Checked before anything that
 # writes: the whole point of a single entry point is that the guard is in one place rather
@@ -86,19 +84,6 @@ class EntityFrameworkStack(Stack):
         return ["dotnet", "ef", "migrations", "add", migration_name]
 
 
-def find_directories(repo_root: Path, filename: str) -> list[Path]:
-    """Every directory at or under the root holding `filename`, pruned of vendor trees."""
-    found: list[Path] = []
-    for directory, subdirectories, filenames in walk_repository(repo_root):
-        here = Path(directory)
-        if len(here.relative_to(repo_root).parts) >= PROJECT_SEARCH_DEPTH:
-            subdirectories.clear()
-        subdirectories[:] = [name for name in subdirectories if name not in VENDOR_DIRECTORIES]
-        if filename in filenames:
-            found.append(here)
-    return sorted(found)
-
-
 def discover_stacks(repo_root: Path) -> list[Stack]:
     """Every migration toolchain in this repo, in the order they should be reported.
 
@@ -107,7 +92,7 @@ def discover_stacks(repo_root: Path) -> list[Stack]:
     """
     stacks: list[Stack] = []
 
-    for project in find_directories(repo_root, "manage.py"):
+    for project in directories_holding(repo_root, "manage.py"):
         interpreter = python_interpreter(project, repo_root)
         stacks.append(
             DjangoStack(
@@ -122,7 +107,7 @@ def discover_stacks(repo_root: Path) -> list[Stack]:
     # and the first version of this tool reported "no migrations" there. A migration tool
     # that is silent about a repo's migrations is worse than no tool -- it answers the
     # question wrongly instead of not answering it.
-    for project in find_directories(repo_root, "alembic.ini"):
+    for project in directories_holding(repo_root, "alembic.ini"):
         interpreter = python_interpreter(project, repo_root)
         stacks.append(
             AlembicStack(

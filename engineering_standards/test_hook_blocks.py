@@ -119,6 +119,36 @@ def test_docs_violations_refuse_a_push_stage_run() -> None:
         assert "docs-frontmatter" in combined, f"the refusal must name docs-frontmatter; got: {combined}"
 
 
+def test_pre_push_gates_master_only() -> None:
+    """A real `git push`: a branch push passes untouched, the same commit to master is refused.
+
+    Jack, 2026-11-18: only commit, pull request and push to master run the gates. The refusal
+    is asserted as well as the pass, because a hook that never runs passes the first half too.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        repo = make_wired_repo(Path(tmp))
+        remote = Path(tmp) / "remote.git"
+        assert git(Path(tmp), "init", "-q", "--bare", str(remote)).returncode == 0
+        git(repo, "remote", "add", "origin", str(remote))
+
+        (repo / "docs").mkdir()
+        (repo / "docs" / "setup.md").write_text("# Setup, sans frontmatter\n", encoding="utf-8")
+        git(repo, "add", "-A")
+        committed = git(repo, "commit", "--no-verify", "-q", "-m", "docs the push gate refuses")
+        assert committed.returncode == 0, committed.stdout + committed.stderr
+
+        branch = git(repo, "push", "-q", "origin", "HEAD:refs/heads/feature")
+        assert branch.returncode == 0, (
+            "a push to a non-trunk branch must not run the gate:\n" + branch.stdout + branch.stderr
+        )
+        assert "did not run" in branch.stderr, f"the skip must be said, not silent; got: {branch.stderr}"
+
+        master = git(repo, "push", "-q", "origin", "HEAD:refs/heads/master")
+        combined = master.stdout + master.stderr
+        assert master.returncode != 0, "the same commit pushed to master MUST be refused:\n" + combined
+        assert "docs-missing" in combined, f"the refusal must name the rule; got: {combined}"
+
+
 def test_write_baseline_grandfathers_docs_findings() -> None:
     """Adoption's ratchet covers the docs dimension: baselined findings stop blocking."""
     with tempfile.TemporaryDirectory() as tmp:

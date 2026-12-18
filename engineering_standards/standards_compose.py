@@ -314,6 +314,10 @@ def check_overlay_name(path: Path, lines: list[str]) -> Iterable[Violation]:
         )
 
 
+# One rule, two dialects: this GitHub one, and GitLab's in standards_gitlab, which imports this.
+DEPLOY_GATE_RULE = "deploy-gate"
+
+
 def check_deploy_gate(path: Path, lines: list[str]) -> Iterable[Violation]:
     """Flag a deploy job that does not gate on anything.
 
@@ -332,7 +336,7 @@ def check_deploy_gate(path: Path, lines: list[str]) -> Iterable[Violation]:
         yield Violation(
             path=path,
             line=job.line,
-            rule="deploy-gate",
+            rule=DEPLOY_GATE_RULE,
             message=(
                 f"job '{job.name}' deploys without `needs:`, so nothing has to pass "
                 f"before it ships. Add a check job that runs the repo's gates and make "

@@ -18,6 +18,17 @@ Dockerfile.*                     text eol=lf
 # Git hooks are shell scripts without an extension -- same hazard, no *.sh to catch them.
 engineering_standards/hooks/*    text eol=lf
 
+# The pack's own files, which this repository holds a COPY of rather than authoring. A CR in
+# a .py is not a syntax error, so this is not the hazard above; it is that the copy should be
+# the pack's bytes and nothing else, and on a PC with core.autocrlf=false a `git add` of a
+# CRLF copy commits the CR into this repository. The installer now reads the pack's committed
+# content rather than its working tree, which is the real fix; this is the half that survives
+# an editor touching the file afterwards. Renormalising is scoped to files the PACK owns, so
+# it is the pack's call to make -- unlike `* text=auto`, which would be this repository's.
+engineering_standards/*.py       text eol=lf
+.standards-baseline.json         text eol=lf
+.standards-dependencies.json     text eol=lf
+
 # cmd.exe finds `goto` / `call :label` targets reliably only in CRLF files.
 *.bat                            text eol=crlf
 *.cmd                            text eol=crlf

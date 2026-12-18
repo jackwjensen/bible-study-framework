@@ -50,11 +50,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterable
 
-from standards_core import warn_unreadable
+from standards_core import CheckConfig, warn_unreadable
+from standards_deps_docker_run import docker_run_images
 from standards_deps_pnpm import WORKSPACE_FILE, package_json_overrides, workspace_overrides
 from standards_pack_identity import is_foreign_pack_file, is_the_pack_itself
 from standards_packages import PACKAGE_REFERENCE
 from standards_projects import VENDOR_DIRECTORIES
+from standards_scope import is_excluded_by_repo
 from standards_tree import walk_repository
 from standards_versions import USES
 
@@ -310,9 +312,14 @@ def runner_labels(path: Path, text: str) -> Iterable[Dependency]:
 
 
 def _from_workflow(path: Path, text: str) -> Iterable[Dependency]:
-    """A workflow declares what a compose file does, plus its Actions and its runner images."""
+    """A workflow declares what a compose file does, plus its Actions, its runner images and the
+    images its steps start with `docker run` (standards_deps_docker_run)."""
     yield from _images_and_actions(path, text)
     yield from runner_labels(path, text)
+    for line, reference in docker_run_images(text.splitlines()):
+        parts = split_image(reference)
+        if parts:
+            yield Dependency(DOCKER, parts[0], parts[1], path, line)
 
 
 def _from_global_json(path: Path, text: str) -> Iterable[Dependency]:
@@ -353,6 +360,41 @@ def reader_for(name: str, relative: Path, pack_itself: bool = False) -> Reader |
     return next((reader for applies, reader in readers if applies), None)
 
 
+def declarations_in_file(path: Path, lines: list[str], repo_root: Path, why: str) -> list[Dependency] | None:
+    """Every dependency ONE file declares, or None when no rule here reads that file.
+
+    ONE ANSWER FOR EVERY PER-FILE RULE THAT JUDGES A DECLARED VERSION. This sequence -- the
+    repo-relative path, pack identity, the reader lookup, the pack-owned skip, the parse --
+    lived inline in `dependency-unpinned`, and `dependency-advisory` needs exactly the same
+    five steps over exactly the same files. Two copies would be two answers to "does this rule
+    look at this file", and the copy that drifted would go QUIET rather than wrong: a rule that
+    reads nothing reports nothing, which is this pack's worst failure class and the reason the
+    dispatcher's own tests go through one function.
+
+    None and an empty list differ, as they do in the dispatcher: None means nothing here
+    declares a version we read, or the file is the pack's and a consumer may not change it;
+    `[]` means the reader looked and found none. `why` is the consequence named if the file
+    cannot be parsed -- a manifest a rule could not read is a set of versions it is not
+    checking, and a quiet skip looks exactly like a clean one.
+    """
+    try:
+        relative = path.relative_to(repo_root)
+    except ValueError:
+        relative = path
+    pack_itself = is_the_pack_itself(repo_root)
+    reader = reader_for(path.name, relative, pack_itself)
+    if reader is None:
+        return None
+    text = "\n".join(lines)
+    if not pack_itself and PACK_FOOTER in text:
+        return None
+    try:
+        return list(reader(relative, text))
+    except ValueError as error:
+        warn_unreadable(relative, error, why)
+        return None
+
+
 def _candidate_files(repo_root: Path) -> Iterable[Path]:
     for directory, subdirectories, files in walk_repository(repo_root):
         subdirectories[:] = [
@@ -371,11 +413,20 @@ def _is_pack_owned(relative: Path, text: str, repo_root: Path, pack_itself: bool
 
 
 def declared_dependencies(repo_root: Path) -> list[Dependency]:
-    """Every dependency the repository itself declares, in path then line order."""
+    """Every dependency the repository itself declares, in path then line order.
+
+    A path the repo's `excludePathFragments` cover is not the repo's: a vendored plugin's own
+    build manifests declare the vendor's tools, which this repo neither installs nor ships. The
+    scanner's route to the same files (should_check) already skipped them; this walk did not,
+    so the gate failed on LiteSpeed Cache's composer.json in kobborganalyzer.dk (2026-11-30).
+    """
     pack_itself = is_the_pack_itself(repo_root)
+    config = CheckConfig.load(repo_root / ".standards.json")
     found: list[Dependency] = []
     for path in _candidate_files(repo_root):
         relative = path.relative_to(repo_root)
+        if is_excluded_by_repo(relative, config):
+            continue
         reader = reader_for(path.name, relative, pack_itself)
         if reader is None:
             continue

@@ -69,6 +69,7 @@ from typing import Iterable
 from standards_core import CheckConfig, Violation
 from standards_exemptions import exemption_reason, line_exemption_reason
 from standards_markdown import SKIP_DIRECTORIES, read_lines
+from standards_scope import should_check
 from standards_tree import walk_repository
 
 TESTS_UNCOVERED_MODULE_RULE = "tests-uncovered-module"
@@ -258,11 +259,17 @@ def _defined_symbols(lines: list[str]) -> set[str]:
 
 def _collect_modules_and_suite(
     repo_root: Path,
+    config: CheckConfig,
 ) -> tuple[list[tuple[Path, set[str], list[str]]], list[str], dict[str, list[Path]]]:
     """One walk: the modules that could be tested, and everything the suite says.
 
     Split from the reporting half so each is readable on its own -- collection is a
     tree walk, the report is a judgment per module, and they share only the result.
+
+    Every file passes `should_check` first, the scope every other rule uses: the repo's own
+    `excludePathFragments` (vendored code it committed verbatim), generated names (`.min.js`)
+    and the pack's files inside a consumer. This walk used to skip only its own directory
+    list, so a WordPress plugin a repo had excluded was still judged file by file (2026-11-30).
     """
     modules: list[tuple[Path, set[str], list[str]]] = []
     corpus: list[str] = []
@@ -280,7 +287,7 @@ def _collect_modules_and_suite(
         base = Path(directory)
         for name in names:
             path = base / name
-            if path.suffix not in SOURCE_SUFFIXES:
+            if path.suffix not in SOURCE_SUFFIXES or not should_check(path, repo_root, config):
                 continue
             lines = read_lines(path)
             if _is_test_path(path, repo_root):
@@ -307,7 +314,7 @@ def check_tests_cover_modules(repo_root: Path, config: CheckConfig) -> Iterable[
     if not config.check_tests:
         return
 
-    modules, corpus, named_by_filename = _collect_modules_and_suite(repo_root)
+    modules, corpus, named_by_filename = _collect_modules_and_suite(repo_root, config)
     text = "\n".join(corpus)
     for path, symbols, lines in modules:
         # Two signals, both requiring that somebody actually looked at this module: a test
