@@ -28,6 +28,30 @@ the next — usually without saying why, because the failure is in what is *abse
 | Configuration keys | `.env.example`: every key, empty values |
 | The one documented step | the README: clone → `.env` → build → test → run, every command spelled out |
 
+## A repo does not know where it is checked out
+
+**A path that names a developer's machine is a bug** — treated like a committed credential,
+never baselined (Jack, 2026-12-17: *"an absolute path is equal to a bug"*). A drive letter, a
+Git Bash or WSL mount of one, `/Users/<name>`, `/home/<name>`, or a code folder under the home
+directory (`source`, `repos`, `projects` under `~` or `%USERPROFILE%`) describes one PC's layout: it works there and fails in CI,
+in a container and on the next machine. The day the estate moved its checkouts to a Dev Drive,
+seventeen files in seven repos broke for exactly this reason. `absolute-machine-path` enforces
+it — per file at commit, every other tracked text file (docs, scripts, `.claude/` settings) at
+push and in CI.
+
+| Instead of a machine path | Write |
+|---|---|
+| A sibling repo, from code | Relative to the file: `REPOSITORY_ROOT.parent / "<sibling>"`, with `REPOSITORY_ROOT = Path(__file__).resolve().parents[n]` |
+| A location only the machine knows (an export folder, an SDK) | An environment variable, documented empty in `.env.example`, or the tool's own config; fail with a named reason when it is unset |
+| Another repo, in docs | Its name or GitHub URL — never where it happens to be cloned |
+| Where a scheduled task or agent runs | The task's own prompt or configuration, outside the repo |
+| A tool's per-user folder | The tool's own variable or dot-folder (`%LOCALAPPDATA%`, `~/.claude`), which every machine defines |
+
+Not flagged: container and server paths the repo itself defines (`/app`, `/var/www/html`,
+`/opt/apps/…`, a service account's `/home/app`), URLs, and home-relative dot-folders. A test
+fixture or a quoted error that must hold one says why on the line:
+`standards: absolute-machine-path exempt -- <why>`.
+
 ## CI is the proof — if it is honest
 
 A CI runner *is* a fresh clone on a clean machine, so a green run is this rule's test —

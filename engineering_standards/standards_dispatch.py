@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Iterable
 
+from standards_auth import check_auth_defects
 from standards_checks import (
     CSHARP_ZERO_COALESCE,
     JS_ZERO_COALESCE,
@@ -57,8 +58,11 @@ from standards_debugflag import check_debug_flag
 from standards_disclosure import check_disclosure_file
 from standards_dispatch_files import non_source_rules
 from standards_exemption_scope import check_inert_exemption
+from standards_injection import check_react_raw_html
 from standards_jobs import check_job_failure_handling
+from standards_machine_paths import check_machine_paths
 from standards_paging import check_paged_order
+from standards_request_trust import check_request_trust
 from standards_scope import (
     SCRIPT_SUFFIXES,
 )
@@ -122,6 +126,12 @@ def check_source_file(
     # Its sibling, for the same reason: the seeded-password MECHANISM lives in `.env.example`,
     # compose files and appsettings -- all past the early returns below -- as much as in source.
     yield from check_seeded_credentials(path, lines)
+
+    # MACHINE PATHS RUN HERE TOO, AND FOR THE SAME REASON. A drive-letter or home-folder path is
+    # as likely in a compose file, a workflow or appsettings as in source, and all of those
+    # reach none of the language branches below. The files no per-file rule reads at all --
+    # markdown, scripts -- get the whole-tree half in standards_repository.
+    yield from check_machine_paths(path, lines)
 
     # DEBUG FLAG RUNS BESIDE THE TWO ABOVE, ABOVE EVERY EARLY RETURN, AND FOR THE SAME REASON.
     # A verbose-error / debug flag turned on in production is an information-disclosure defect
@@ -201,6 +211,12 @@ def check_source_file(
     # and a GET parameter interpolated into six raw queries.
     yield from check_cors_wildcard(path, lines)
     yield from check_sql_injection(path, lines)
+    # Two more families of the same kind, from a 2026-12-18 audit whose live test proved each:
+    # authentication that can be skipped or forged, and request values trusted with what the
+    # server must decide. Ungated and line-exemptable for the same reasons; each function picks
+    # its own suffixes and skips test files. See standards_auth.py, standards_request_trust.py.
+    yield from check_auth_defects(path, lines)
+    yield from check_request_trust(path, lines)
 
     # The test-quality half of the testing dimension. Per-file rather than repo-level,
     # because a test that cannot fail IS a property of the file it sits in -- and unlike the
@@ -327,6 +343,9 @@ def _php(path: Path, lines: list[str], config: CheckConfig) -> Iterable[Violatio
 
 
 def _script(path: Path, lines: list[str], config: CheckConfig) -> Iterable[Violation]:
+    # Not gated, for the eval-interop reason: raw HTML from a value is XSS, a defect rather
+    # than a convention. It matches only the React prop, so it is safe on every script suffix.
+    yield from check_react_raw_html(path, lines)
     if config.check_unset_sentinels:
         yield from check_zero_coalesce(path, lines, JS_ZERO_COALESCE)
     if config.check_payload_defaults:

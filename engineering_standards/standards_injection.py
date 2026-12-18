@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Code assembled as text and then executed.
 
-Rules here: js-eval-interop.
+Rules here: js-eval-interop, php-eval, react-raw-html.
 
 THE FAMILY. Not "untrusted input" -- that is a judgement no scanner can make. This is the
 narrower, decidable thing: a call whose argument IS a program, built by string
@@ -165,3 +165,83 @@ def check_php_eval(path: Path, lines: list[str]) -> Iterable[Violation]:
                     f"line: `// standards: {PHP_EVAL_RULE} exempt -- <reason>`."
                 ),
             )
+
+
+# ---- react-raw-html ---------------------------------------------------------------------------
+#
+# The browser twin of the two rules above, one boundary further on: there the string becomes a
+# PROGRAM, here it becomes MARKUP, and markup is a program the moment it holds `<img onerror=>`
+# or a `<script>`. React escapes every value it renders -- that is its whole XSS defence -- and
+# `dangerouslySetInnerHTML` is the one prop that switches it off, named so on purpose.
+#
+# WHY IT EARNS A RULE (external audit of a vendor's Next.js frontend, 2026-12-18): article and
+# profile HTML from the API went straight into `dangerouslySetInnerHTML={{ __html: post.body }}`,
+# with no sanitiser anywhere in the bundle. Anyone who can write a post body runs script in the
+# session of everyone who reads it.
+#
+# WHAT PASSES: the `__html` value WRAPPED in a recognised HTML sanitiser call -- DOMPurify (and
+# its isomorphic packaging, imported as `sanitize`), sanitize-html, js-xss. A sanitiser's NAME on
+# a variable does not pass: `__html: sanitizedBody` may or may not have been sanitised, and this
+# module's own history (the `SanitizeFileName` above, which sanitised the wrong thing) is the
+# reason a name is not evidence. A plain string literal passes -- a constant is not input.
+#
+# WHAT TO DO INSTEAD: render the content as React elements if it can be; otherwise sanitise at
+# the prop, so the reader can see it is done: `{{ __html: DOMPurify.sanitize(post.body) }}`.
+# Line-exemptable, for HTML the repository itself produced at build time from its own files.
+# ------------------------------------------------------------------------------------------------
+
+REACT_RAW_HTML_RULE = "react-raw-html"
+
+# The prop, in JSX (`dangerouslySetInnerHTML={{ __html: x }}`) or as an object key in a
+# createElement call (`dangerouslySetInnerHTML: { __html: x }`). Only `__html`'s VALUE is judged.
+RAW_HTML_PROP = re.compile(r"\bdangerouslySetInnerHTML\s*[=:]\s*\{?\s*\{\s*__html\s*:\s*(?P<value>.*)")
+
+# A recognised sanitiser call opening the value -- see the block comment.
+SANITISED = re.compile(
+    r"^(?:await\s+)?(?:DOMPurify|purify|dompurify|DOMPurifyServer)\s*\.\s*sanitize\s*\("
+    r"|^(?:sanitizeHtml|sanitizeHTML|sanitize|filterXSS|xss)\s*\("
+)
+
+# A whole value that is one string literal: no `${` hole, so nothing reaches it from outside.
+STRING_LITERAL = re.compile(r"""^(?:"[^"]*"|'[^']*'|`[^`$]*`)\s*(?:\}|,|$)""")
+
+# How far a wrapped value is followed: the prop and the next two code lines -- enough for a
+# formatter's `__html:` on one line and the call on the next, never a whole component.
+RAW_HTML_LOOKAHEAD = 2
+
+
+def _raw_html_value(code_lines: list[tuple[int, str]], index: int) -> str | None:
+    """The text of `__html`'s value for the prop opened on this code line, joined across a wrap
+    -- a formatter routinely puts `dangerouslySetInnerHTML={{` and `__html:` on separate lines."""
+    if "dangerouslySetInnerHTML" not in code_lines[index][1]:
+        return None
+    window = " ".join(line.strip() for _, line in code_lines[index : index + 1 + RAW_HTML_LOOKAHEAD])
+    match = RAW_HTML_PROP.search(window)
+    return match.group("value").strip() if match else None
+
+
+def check_react_raw_html(path: Path, lines: list[str]) -> Iterable[Violation]:
+    """Flag `dangerouslySetInnerHTML` whose `__html` is not a recognised sanitiser's output."""
+    code_lines = list(iter_code_lines(lines, path.suffix))
+    for index, (line_number, _) in enumerate(code_lines):
+        value = _raw_html_value(code_lines, index)
+        if value is None or SANITISED.match(value) or STRING_LITERAL.match(value):
+            continue
+        if line_exemption_reason(lines, line_number - 1, REACT_RAW_HTML_RULE):
+            continue
+        yield Violation(
+            path=path,
+            line=line_number,
+            rule=REACT_RAW_HTML_RULE,
+            message=(
+                "`dangerouslySetInnerHTML` renders this value as raw HTML, switching off the "
+                "escaping that is React's whole defence against XSS: any `<img onerror=...>` or "
+                "`<script>` in it runs in the reader's session. Render it as React elements, or "
+                "sanitise it AT THE PROP so the reader can see it is done -- "
+                "`{{ __html: DOMPurify.sanitize(html) }}` (isomorphic-dompurify on the server). "
+                "A variable NAMED sanitised is not evidence; the call is. For JSON-LD, escape "
+                "`<` as `\\u003c` after JSON.stringify. If this HTML is built from the "
+                "repository's own files at build time, exempt the line: "
+                f"`{{/* standards: {REACT_RAW_HTML_RULE} exempt -- <reason> */}}`."
+            ),
+        )

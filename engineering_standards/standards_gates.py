@@ -16,15 +16,16 @@ it guards can bear:
 
 * COMMIT is about the change in front of you, and must be fast enough that nobody reaches
   for the escape hatch. Sub-second checks only, scoped to what is staged.
-* PUSH is about the branch you are sending, and it stays fast: the source-limit scan scoped to
+* PUSH is about the work landing on trunk, and it stays fast: the source-limit scan scoped to
   what changed since trunk, with the pay-down check, then build, test, ef model sync, JS and
-  Python tests. It used to
-  carry minutes of extra checking because push in this estate WAS the production deploy
-  (every repo auto-deployed on push to master). That reason is gone: work moves to branches
-  (Jack, 2026-11-17), a branch push deploys nothing, and CI gates the deploy.
-* CI is about the repository and runs on every branch push, as the authoritative full gate
-  that blocks the deploy. It is PUSH (pay-down included -- for a branch push; a push straight
-  to master compares master with itself, see `source_limit_gates`) plus what only a
+  Python tests. The pre-push hook runs it only for a push to master (Jack, 2026-11-18: "only
+  commit, pr and push to master activates the hooks"); a push to any other branch is a save
+  point and runs nothing. It used to carry minutes of extra checking because push in this
+  estate WAS the production deploy. That reason is gone: work moves to branches
+  (Jack, 2026-11-17), and CI gates the deploy.
+* CI is about the repository and runs on every pull request and every push to master, as the
+  authoritative full gate that blocks the deploy. It is PUSH (pay-down included -- for a pull
+  request; a push straight to master compares master with itself, see `source_limit_gates`) plus what only a
   full, networked run can do: the whole-tree source scan, and the dependency gate. Measured on InvoTrack
   (2026-11-17), the dependency gate took 58 s and the whole-tree scan 25 s of a 99 s push,
   which is what made the push slow; neither is a loss in CI, and the dependency gate still
@@ -65,14 +66,13 @@ from standards_gate_config import (
     project_overrides,
 )
 from standards_gate_outcomes import absent_toolchain_reason, failure_detail, notices
-from standards_git import trunk_ref
+from standards_git import gate_environment, trunk_ref
 from standards_pack_identity import PACK_DIRECTORY, is_the_pack_itself
 
 # Re-exported: migrate.py and the gate tests import these names from here.
 from standards_projects import (  # noqa: F401
-    PROJECT_SEARCH_DEPTH,
-    VENDOR_DIRECTORIES,
     declared_tools,
+    directories_holding,
     entity_framework_projects,
     js_runner,
     python_interpreter,
@@ -254,7 +254,7 @@ def source_limit_gates(repo_root: Path, stage: Stage, scanner_format: str = "tex
     # a baselined file would only teach --no-verify; the unit of work it judges is the branch,
     # which a push sends whole. It is cheap -- a git diff of the baselined files the branch
     # touched -- so it stays at push, where the author is still at the keyboard. CI repeats it
-    # for a BRANCH push only. It is NOT a backstop for a push straight to master: there CI's
+    # for a PULL REQUEST only. It is NOT a backstop for a push straight to master: there CI's
     # trunk (`origin/master`) is HEAD itself, so it compares the branch with itself and finds
     # nothing -- the pre-push hook is the only pay-down such a push gets. Nor in a shallow
     # checkout, where no trunk resolves at all; `standards_paydown.paydown_gap` makes that case say so rather
@@ -447,6 +447,9 @@ def _run_gate(gate: Gate) -> GateResult:
         completed = subprocess.run(  # noqa: S603  (gate commands come from .standards.json / discovery, never from a scanned file)
             gate.command,
             cwd=gate.working_directory,
+            # Never the hook's GIT_DIR: a test building a temp repo would reach the real one
+            # (standards_git.REPOSITORY_ENVIRONMENT).
+            env=gate_environment(),
             capture_output=True,
             text=True,
             # UTF-8, never the locale codec: bare `text=True` decodes cp1252 here, and one

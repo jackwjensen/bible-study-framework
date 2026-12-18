@@ -107,5 +107,24 @@ def test_a_refused_decision_leaves_the_record_untouched() -> None:
         assert (root / ".standards-dependencies.json").read_text(encoding="utf-8") == before
 
 
+def test_the_record_is_written_with_lf_on_every_platform() -> None:
+    """Asserted on the BYTES, which is the only way this is visible.
+
+    `read_text` translates newlines on the way in, so every other case in this file would
+    pass on a file that was pure CRLF -- and for months it was, because `Path.write_text`
+    opens in text mode and Windows turns each `\\n` into `\\r\\n`. The record is a file the
+    pack writes INTO a repository and the repository commits, where a CRLF blob shows as
+    modified with byte-identical content and aborts a merge on nothing at all. It survived
+    unnoticed here because `core.autocrlf=input` normalises on check-in, so the machine
+    that writes the wrong bytes is exactly the machine that cannot see them. Found in
+    allegro-it-services on 2026-11-23, diagnosed from the writer rather than the symptom.
+    """
+    with tempfile.TemporaryDirectory() as tree:
+        root = Path(tree)
+        save_record(root, {})
+        add_decision(root, "pypi:ruff", Decision("0.17.0", UPDATED, TODAY.isoformat(), "Claude"), TODAY)
+        assert b"\r" not in (root / ".standards-dependencies.json").read_bytes()
+
+
 if __name__ == "__main__":
     sys.exit(run_module_tests(globals(), "dependency record"))

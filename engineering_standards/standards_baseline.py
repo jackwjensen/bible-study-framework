@@ -276,6 +276,10 @@ def write_baseline_file(
         )
         + "\n",
         encoding="utf-8",
+        # LF explicitly: text mode would translate every `\n` to `\r\n` on Windows, and this
+        # file is written into a consumer repo and committed there. See the writer note in
+        # standards_deps_record.save_record -- the pack's other writer of a committed file.
+        newline="\n",
     )
     print(
         f"check-source-limits: baselined {len(oversized)} oversized file(s) "

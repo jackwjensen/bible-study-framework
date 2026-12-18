@@ -33,7 +33,9 @@ import pytest
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from standards_git import (  # noqa: E402
+    REPOSITORY_ENVIRONMENT,
     files_changed_since,
+    gate_environment,
     ignored_entries,
     repository_root,
     staged_files,
@@ -277,6 +279,29 @@ def test_outside_a_repository_nothing_is_ignored_so_everything_is_scanned():
     """Empty set on failure, deliberately: for a credential rule, noisy is the safe direction."""
     with plain_directory() as directory:
         assert ignored_entries(directory) == set()
+
+
+def test_a_gate_never_inherits_the_hook_s_repository():
+    """2026-12-18: a push from a linked worktree exported an ABSOLUTE GIT_DIR to the gate, and
+    the pack's temp-repo tests then set core.bare=true in the real repository's config."""
+    hook = {
+        "GIT_DIR": "../repo/.git/worktrees/afk",
+        "GIT_INDEX_FILE": "../repo/.git/worktrees/afk/index",
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "core.bare",
+        "GIT_CONFIG_VALUE_0": "true",
+        "GIT_SSH_COMMAND": "ssh -i key",
+        "PATH": "/usr/bin",
+    }
+    assert gate_environment(hook) == {"GIT_SSH_COMMAND": "ssh -i key", "PATH": "/usr/bin"}
+
+
+def test_the_stripped_set_is_git_s_own_list():
+    """Pinned to `git rev-parse --local-env-vars`, so a git that adds one is noticed here."""
+    completed = subprocess.run(["git", "rev-parse", "--local-env-vars"], capture_output=True, text=True, check=False)
+    if completed.returncode != 0:
+        pytest.skip("git is not available")
+    assert set(completed.stdout.split()) <= REPOSITORY_ENVIRONMENT
 
 
 if __name__ == "__main__":

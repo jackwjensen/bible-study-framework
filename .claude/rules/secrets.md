@@ -6,8 +6,9 @@ alwaysLoad: any file in any language can carry a credential into git, and the on
 # Credentials: what may be committed, and what may not
 
 One rule, and it has no exceptions worth the words: **a credential that works anywhere must
-never reach git.** Not in production config, not in a fixture, not in a seeder, and not in a
-development-only settings file. "Development-only" describes where it is *used*; it says
+never reach git.** Not in production config, not in a fixture, not in a seeder, not in a
+development-only settings file, and not in a `Makefile` comment or a note beside the code —
+`committed-credential` reads every tracked text file. "Development-only" describes where it is *used*; it says
 nothing about where it is *stored*, and git is forever in a way a dev environment is not.
 
 *"It's only a dev password"* loses: it is a working credential, a repo's audience changes, and

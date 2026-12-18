@@ -145,6 +145,39 @@ def test_filename_named_in_source_strings_passes() -> None:
         assert "docs-stale-symbol" not in rules_fired(root)
 
 
+def test_a_slashed_name_the_source_holds_as_a_string_passes() -> None:
+    """The gap the corpus test closes, found 2026-11-21. A slashed token resolves as a FILE in
+    four ways, and before this it had no fifth: a Docker image reference the source holds purely
+    as a string was reported as existing "nowhere in this repository's source" while it sat in a
+    table two directories away -- and the identical name without a slash passed. The real case
+    was `openresty/openresty` in standards_advisories.py against docs/advisories.md."""
+    with repo() as root:
+        write(root, "scripts/advisories.py", 'AFFECTED = ["openresty/openresty"]\n')
+        write(root, "docs/index.md", FRONT + "The entry covers `openresty/openresty`.\n")
+        assert "docs-stale-symbol" not in rules_fired(root)
+
+
+def test_a_slashed_name_in_neither_the_tree_nor_the_source_still_fires() -> None:
+    """The half that keeps the widening honest. A corpus test that let everything through
+    would be indistinguishable from deleting the slashed branch, and this rule's whole job is
+    the renamed path left behind in prose."""
+    with repo() as root:
+        write(root, "scripts/advisories.py", 'AFFECTED = ["openresty/openresty"]\n')
+        write(root, "docs/index.md", FRONT + "The entry covers `vendor/ghostimage`.\n")
+        found = [v for v in findings(root) if v.rule == "docs-stale-symbol"]
+        assert len(found) == 1 and quoted(found[0]) == "vendor/ghostimage"
+
+
+def test_a_slashed_name_only_in_a_non_source_file_still_fires() -> None:
+    """The corpus is SOURCE, not every file. A name that appears only in another markdown page
+    or a yaml fixture has no code behind it, so quoting it in prose is still unverified."""
+    with repo() as root:
+        write(root, "fixtures/stack.yml", "image: vendor/ghostimage:1.0.0\n")
+        write(root, "docs/index.md", FRONT + "The entry covers `vendor/ghostimage`.\n")
+        found = [v for v in findings(root) if v.rule == "docs-stale-symbol"]
+        assert len(found) == 1 and quoted(found[0]) == "vendor/ghostimage"
+
+
 def test_symbol_line_exemption_suppresses() -> None:
     with repo() as root:
         write(root, "src/app.py", "x = 1\n")

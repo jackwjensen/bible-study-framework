@@ -1,5 +1,5 @@
 ---
-description: A file a deploy can change is served at an address that changes with it; behind Cloudflare the origin's cache headers are not what the browser gets
+description: A file a deploy can change is served at an address that changes with it; behind Cloudflare the origin's cache headers may not be what the browser gets
 paths: ["**/*.html", "**/*.htm", "**/*.php", "**/*.razor", "**/*.cshtml", "**/*.twig", "**/nginx*.conf", "**/vite.config.*"]
 ---
 
@@ -10,9 +10,11 @@ The mechanical half is `asset-unversioned`: a page template linking a local `.cs
 `.mjs` with no query stamp and no hashed filename. Not restated here.
 
 **A browser holding a cached file does not ask whether it changed, so a new deploy reaches it
-only at a new address.** Every site here is behind Cloudflare, whose Browser Cache TTL
-overrides the origin: sourcetext.ai's nginx said "always revalidate" and browsers were told
-four hours (2026-11-11). Cache headers are the second layer, never the mechanism.
+only at a new address.** Every site here is behind Cloudflare, whose Browser Cache TTL is a
+per-zone setting that *can* override the origin: on sourcetext.ai's zone nginx said "always
+revalidate" and browsers were told four hours (2026-11-11), while allegroit.dk's zone respects
+existing headers (2026-12-18). No repository can see which a zone has, so cache headers are the
+second layer, never the mechanism.
 
 1. **Version by address, one of two ways.** A bundler's hashed filename (Vite, webpack — free,
    and correct by construction), or a `?v=` stamp taken from the file's mtime, its content
@@ -27,7 +29,8 @@ four hours (2026-11-11). Cache headers are the second layer, never the mechanism
    page must never load half its modules from one deploy and half from the next.
 4. **Versioned files are cached hard; only unversioned ones revalidate.** `?v=` or a hashed
    name gets a year and `immutable`. Anything still at a fixed address gets the short or
-   revalidating policy — and is assumed stale for as long as Cloudflare's TTL anyway.
+   revalidating policy — and is assumed stale for as long as the zone's Browser Cache TTL, if
+   the zone overrides.
 5. **Some addresses must never change**, and get no stamp: the social-preview image (platforms
    cache by URL and re-scrape poorly), `favicon.ico`, `robots.txt`, `sitemap.xml`, feeds,
    `llms.txt`, and anything another site links to. Mark the reference rather than stamping it.

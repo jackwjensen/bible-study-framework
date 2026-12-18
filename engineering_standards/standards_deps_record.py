@@ -77,6 +77,21 @@ def load_record(repo_root: Path) -> dict[str, list[Decision]]:
 
 
 def save_record(repo_root: Path, record: dict[str, list[Decision]]) -> None:
+    """Write the record, with LF line endings on every platform.
+
+    `newline="\\n"` is not a nicety. `Path.write_text` opens in TEXT mode, so on Windows
+    every `\\n` becomes `\\r\\n` -- and this is a file the pack writes INTO a repository that
+    then commits it. A CRLF blob there shows as modified with byte-identical content, and
+    that alone aborts a merge: measured in allegro-it-services on 2026-11-23, where it cost
+    a real merge attempt.
+
+    It survived unnoticed in this pack because `core.autocrlf=input` normalises on check-in,
+    so the machine writing the wrong bytes is exactly the machine that cannot see them --
+    this repo's own record carried 99 CR bytes in the working tree with a clean
+    `git status`. The fix belongs here rather than in `.gitattributes`, whose rule is scoped
+    to shell-read files, where a CR is a syntax error rather than noise. `standards_baseline`
+    is the pack's only other writer of a committed file and carries the same guard.
+    """
     payload = {
         "format": RECORD_FORMAT,
         "dependencies": {
@@ -87,7 +102,7 @@ def save_record(repo_root: Path, record: dict[str, list[Decision]]) -> None:
             for key, decisions in sorted(record.items())
         },
     }
-    record_path(repo_root).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+    record_path(repo_root).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def covering_decision(record: dict[str, list[Decision]], key: str, version: str) -> Decision | None:

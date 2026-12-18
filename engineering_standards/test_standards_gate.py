@@ -174,6 +174,13 @@ def test_a_clean_command_passes(tmp_path: Path) -> None:
     assert not result.is_failure
 
 
+def test_a_gate_does_not_see_the_hook_s_git_dir(tmp_path: Path, monkeypatch) -> None:
+    """The gate subprocess must not be pinned to the pushing repository (standards_git)."""
+    monkeypatch.setenv("GIT_DIR", str(tmp_path / "not-a-repo"))
+    command = [sys.executable, "-c", "import os, sys; sys.exit(1 if 'GIT_DIR' in os.environ else 0)"]
+    assert run_gate(Gate("env", command, tmp_path)).outcome is Outcome.PASSED
+
+
 def test_run_gate_records_duration(tmp_path: Path) -> None:
     result = run_gate(Gate("slowish", [sys.executable, "-c", "import time; time.sleep(0.2)"], tmp_path))
     assert result.seconds >= 0.2

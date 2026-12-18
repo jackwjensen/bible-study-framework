@@ -2,7 +2,7 @@
 paths:
   - '**/docker-compose*.yml'
   - '**/docker-compose*.yaml'
-  - '**/Dockerfile'
+  - '**/Dockerfile*'
   - '**/.env.example'
   - '**/dev.sh'
   - '**/dev.bat'
@@ -218,6 +218,34 @@ The consequence to remember locally: on a machine whose `.env` sets that variabl
 `docker compose up` brings up the **production** shape — no published ports, and a network
 that does not exist locally. Override it (`COMPOSE_FILE=docker-compose.yml`) rather than
 editing the file.
+
+## Base images: current is not the same as safe
+
+`dependency-advisory` refuses a base image pinned inside a published advisory's range, and
+`dependency-unpinned` refuses a tag that names no single release. Those are decided for you.
+Three things next to them are not.
+
+**A green dependency gate says nothing about whether an image is exploitable.** The gate asks
+whether a pin is behind the newest release. When CVE-2026-123007 was disclosed on 2026-11-18,
+`nginx:1.30.6-alpine` was an exact pin on the newest stable release there was — and
+exploitable, with a public proof of concept. Every rule in the pack was correctly silent on
+it. When an advisory is announced for something a stack runs, go and read the pins: do not
+infer from a passing gate, and do not infer from "we updated recently". The estate's own four
+cases are in the pack's `docs/advisories.md`.
+
+**Prefer a product whose own vendor patches its branches.** Official `nginx` published 1.30.7
+and 1.31.9 within days. An image that only *rebundles* nginx — OpenResty, or an appliance
+image built on it — ships the fix when its maintainer gets round to rebuilding, which may be
+never: OpenResty's newest release still carried the vulnerable core three days later. That is a
+property of the product, chosen once when a service is added, and the whole cost of getting it
+wrong lands on the day an advisory arrives.
+
+**When no patched release exists, exempt the line — never baseline it.** A baseline entry
+records a live vulnerability as accepted and says nothing; a line exemption states a reason
+somebody can read and disagree with, and the exemption report names it on every run. Write
+what makes it tolerable (a backporting image, or that this service does not accept HTTP/2 from
+the internet) and the date to revisit. `dependency-advisory` is never grandfathered, so the
+baseline is not an option in any case.
 
 ## `restart:` belongs in the production overlay, and on every service
 

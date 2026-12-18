@@ -7,6 +7,16 @@ reviewing the repo can read the reason and disagree with it -- and that requires
 reason to appear somewhere they actually look. `clean` has to be a claim anybody can
 check, which it is not while a sentence in a file header can switch a rule off in silence.
 
+FILE-SCOPED MARKERS ONLY, and the asymmetry is the argument above rather than an omission. A
+header marker acts on code up to hundreds of lines away, so a reviewer reading the diff that
+introduced the violation need never meet the sentence excusing it -- that is the silence this
+summary breaks. A line-scoped marker has to sit on the flagged line or in the comment block
+immediately above it (`MAX_LINE_MARKER_LOOKBEHIND`), so it arrives in the same diff hunk as
+the code it excuses and is already in front of the person who can disagree with it. Printing
+those as well would lengthen the list that has to stay readable for the markers nobody would
+otherwise see. Stated here because CLAUDE.md said "every honoured marker" until 2026-11-23,
+which overstated it by one word in the place most likely to be quoted back.
+
 WHY THIS IS ITS OWN MODULE. It was a function in check-source-limits.py, whose docstring
 calls that file the driver -- walking the tree, ratcheting the baseline, reporting, CLI.
 Reporting relaxations grew into a concern with its own rules (which markers are

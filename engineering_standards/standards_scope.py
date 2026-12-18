@@ -24,8 +24,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from standards_build_output import build_output_ancestor
 from standards_core import CheckConfig
 from standards_pack_identity import is_foreign_pack_file
+from standards_secrets import KEY_MATERIAL_PATTERN
 
 SOURCE_SUFFIXES = (
     ".cs",
@@ -52,6 +54,10 @@ COMPOSE_FILENAME = re.compile(r"^docker-compose[.\w-]*\.ya?ml$", re.IGNORECASE)
 # containing directory as well as the suffix, since ".github/workflows" is the only place
 # these live and a stray root-level "deploy.yml" is not one.
 WORKFLOW_DIRECTORY = "/.github/workflows/"
+
+# A GitLab pipeline, in scope for deploy-gate's GitLab dialect (standards_gitlab). Root-level by
+# GitLab's own convention, so the filename alone decides it, as it does for a Dockerfile.
+GITLAB_CI_FILENAME = re.compile(r"^\.gitlab-ci\.ya?ml$", re.IGNORECASE)
 
 # The committed env template. Never `.env` itself -- that holds real secrets and is never
 # read by anything here.
@@ -137,9 +143,12 @@ DEPENDENCY_MANIFEST_FILENAME = re.compile(
 #
 # `.env` itself is matched so the rule can report it BY NAME. It is never opened -- see
 # standards_secrets.py.
+#
+# Key material (`*.pfx`, `id_rsa`, `credentials.json`) is matched for the same report-by-name
+# reason; its pattern is owned by standards_secrets, beside the predicate that never opens it.
 CONFIG_FILENAME = re.compile(
     r"^(?:appsettings[\w.-]*\.json|web\.config|app\.config|settings[\w.-]*\.(?:json|ini|cfg)"
-    r"|\.env(?:\.[\w.-]+)?)$",
+    rf"|\.env(?:\.[\w.-]+)?|{KEY_MATERIAL_PATTERN})$",
     re.IGNORECASE,
 )
 
@@ -207,11 +216,17 @@ EXCLUDED_PATH_FRAGMENTS = (
 )
 EXCLUDED_NAME_FRAGMENTS = (".min.", ".g.", ".designer.", ".generated.")
 
+# What `_excluding_fragments` reports for a file under a framework's build output that no path
+# fragment can name (standards_build_output). Not a real fragment: it only has to be non-empty
+# and never equal MIGRATION_FRAGMENT, so the file is excluded from every route.
+BUILD_OUTPUT_MARK = "<build output>"
+
 
 def _in_scope_by_kind(path: Path, repo_root: Path) -> bool:
     """Whether the file is a kind any rule reads at all -- by suffix, filename or location."""
     return bool(
         path.suffix in SOURCE_SUFFIXES
+        or GITLAB_CI_FILENAME.match(path.name)
         or COMPOSE_FILENAME.match(path.name)
         or ENV_EXAMPLE_FILENAME.match(path.name)
         or PROJECT_FILENAME.match(path.name)
@@ -244,7 +259,35 @@ def _excluding_fragments(path: Path, repo_root: Path, config: CheckConfig) -> se
         return None
     lowered = "/" + relative.as_posix().casefold() + "/"
     excluded = EXCLUDED_PATH_FRAGMENTS + config.extra_excluded_fragments
-    return {fragment.casefold() for fragment in excluded if fragment.casefold() in lowered}
+    fragments = {fragment.casefold() for fragment in excluded if fragment.casefold() in lowered}
+    # Build output a fragment cannot name: a Next static export's `out/`, which is only build
+    # output beside a `next.config.*` -- so it is asked of the tree, not matched as text. See
+    # standards_build_output for why `/out/` is not simply an EXCLUDED_PATH_FRAGMENT.
+    if not fragments and "out" in relative.parts[:-1] and build_output_ancestor(path, repo_root):
+        fragments.add(BUILD_OUTPUT_MARK)
+    return fragments
+
+
+def is_excluded_by_repo(relative: Path, config: CheckConfig) -> bool:
+    """Whether the repo's own `excludePathFragments` cover this repo-relative path.
+
+    The same match `_excluding_fragments` applies (fragment inside "/path/", case-folded), for
+    walks that do not go through `should_check` -- the dependency gate reads manifests in
+    directories a repo has said hold someone else's code.
+    """
+    lowered = "/" + relative.as_posix().casefold() + "/"
+    return any(fragment.casefold() in lowered for fragment in config.extra_excluded_fragments)
+
+
+def is_excluded(path: Path, repo_root: Path, config: CheckConfig) -> bool:
+    """Whether a file is excluded from every rule: vendored, generated, build output, the pack's
+    own copy, or under one of the repo's `excludePathFragments`.
+
+    For a walk that reads files OUTSIDE the per-file scope (`absolute-machine-path` reads every
+    tracked text file) and must still honour the same exclusions `should_check` applies -- a
+    second list would be the drift this module exists to prevent.
+    """
+    return _excluding_fragments(path, repo_root, config) != set()
 
 
 def should_check_migration(path: Path, repo_root: Path, config: CheckConfig) -> bool:

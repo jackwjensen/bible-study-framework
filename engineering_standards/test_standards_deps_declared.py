@@ -11,6 +11,7 @@ Run: python test_standards_deps_declared.py   (or pytest)
 from __future__ import annotations
 
 import io
+import json
 import sys
 import tempfile
 from contextlib import contextmanager, redirect_stderr
@@ -121,6 +122,30 @@ def test_vendored_and_tooling_directories_are_not_walked() -> None:
         }
     ) as root:
         assert found(root) == {}
+
+
+def test_a_path_the_repo_excludes_by_configuration_declares_nothing() -> None:
+    """excludePathFragments is the repo's statement that a path holds someone else's code --
+    a WordPress plugin committed verbatim because production cannot install plugins. Its own
+    build manifests are the vendor's, not the repo's dependencies; the scanner already skips
+    them through should_check, and the gate must agree. Found 2026-11-30: kobborganalyzer.dk's
+    CI gate failed on LiteSpeed Cache's own composer.json and package.json."""
+    with repository(
+        **{
+            ".standards.json": json.dumps(
+                {
+                    "excludePathFragments": ["wp-content/plugins/vendored-plugin/"],
+                    "reasons": {
+                        "excludePathFragments": "the vendor's unmodified plugin, committed because production cannot install plugins"
+                    },
+                }
+            ),
+            "wp-content__plugins__vendored-plugin__composer.json": '{"require-dev": {"squizlabs/php_codesniffer": "^3.12"}}',
+            "wp-content__plugins__vendored-plugin__package.json": '{"devDependencies": {"prettier": "^3.0.3"}}',
+            "composer.json": '{"require": {"monolog/monolog": "3.9.0"}}',
+        }
+    ) as root:
+        assert found(root) == {"composer:monolog/monolog": "3.9.0"}
 
 
 def test_a_malformed_manifest_is_named_not_skipped_quietly() -> None:

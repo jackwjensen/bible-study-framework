@@ -38,7 +38,10 @@ REASON_TERMINATORS = ('"""', "'''", "*/", "-->", "*@")
 # comment on the line above the flagged one, and without this the lookbehind in
 # `line_exemption_reason` would not recognise that line as a comment at all -- the marker
 # would be silently inert, which is the loud-vs-quiet direction this module always avoids.
-REASON_LINE_PREFIXES = ("#", "//", "*", "--", "<!--", "@*")
+#
+# "{/*" is JSX's only comment form: a `//` inside markup is rendered as text, so a marker above a
+# flagged JSX element (react-raw-html, 2026-12-18) can only be written `{/* standards: ... */}`.
+REASON_LINE_PREFIXES = ("#", "//", "*", "--", "<!--", "@*", "{/*")
 
 # Comment openers with no closer, so the comment ends at the end of its line. A marker
 # introduced by one of these is delimited by the first code line, not by a terminator --

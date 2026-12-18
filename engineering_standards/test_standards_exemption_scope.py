@@ -273,6 +273,19 @@ INDIRECT_DISPATCH: dict[tuple[str, str], set[str]] = {
         "test-silently-skipped",
         "test-without-assertion",
     },
+    # `for rule, message in found:` -- each module collects its rules' findings per line and
+    # consults the line marker for whichever rule fired (2026-12-18).
+    ("standards_auth.py", "line_exemption_reason"): {
+        "jwt-unverified",
+        "otp-lookup-without-user",
+        "password-check-optional",
+        "password-literal",
+    },
+    ("standards_request_trust.py", "line_exemption_reason"): {
+        "mass-assignment",
+        "role-from-request",
+        "ssrf-request-url",
+    },
     # `toolchain.rule`, an attribute of the Toolchain each language module declares.
     ("standards_toolchain_consistency.py", "line_exemption_reason"): {
         "dotnet-consistency",

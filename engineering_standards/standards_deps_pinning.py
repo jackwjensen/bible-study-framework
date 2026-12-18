@@ -10,7 +10,11 @@ staged rather than discovered in CI.
 
 ONE DEFINITION OF "PINNED", shared with the gate: the readers and `is_exact` in
 standards_deps_declared. The gate and this rule ask the same question of the same parse, so they
-cannot disagree about what a pin is -- a second regex here would be a second answer.
+cannot disagree about what a pin is -- a second regex here would be a second answer. Which FILES
+are read, and which lines they declare, comes from `declarations_in_file` in that same module,
+shared with `dependency-advisory` (standards_advisories.py) for the same reason: the two rules
+ask different questions -- "is this one release?" and "is that release exploitable?" -- of one
+parse, so neither can go quiet on a file type the other can see.
 
 ESTATE-WIDE, NOT ONLY WHERE THE GATE IS ADOPTED. Jack, 2026-10-02: "blocking is the pack doing
 its job." A repo with floating versions goes red at its next sync, and the fix is to pin them.
@@ -28,37 +32,79 @@ Source of truth: engineering-standards/engineering_standards/standards_deps_pinn
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Iterable
 
-from standards_core import Violation, warn_unreadable
-from standards_deps_declared import PACK_FOOTER, reader_for
+from standards_core import Violation
+from standards_deps_declared import declarations_in_file
 from standards_exemptions import line_exemption_reason
-from standards_pack_identity import is_the_pack_itself
+from standards_scope import looks_like_workflow
 
 UNPINNED_RULE = "dependency-unpinned"
 COMMAND = "python engineering_standards/deps.py"
 
 
+# A setup action's toolchain input: `dotnet-version: 9.0.x`, `node-version: 20.x`. Only the
+# WILDCARD form is judged here -- an `x` or `*` component says "any release" in so many words.
+# A bare `'24'` or `'3.14'` also floats onto every patch, but it is what setup-node and
+# setup-python document and the ci-toolchain/runtime-support rules already compare; refusing it
+# would be a second, wider policy than the 2026-12-18 scan asked for. For .NET the pinned form
+# is `global-json-file: global.json`, which installs exactly the SDK the repo builds with.
+TOOLCHAIN_INPUT = re.compile(r"^(?P<indent>\s*)(?:-\s+)?(?P<key>[a-z]+-version)\s*:\s*(?P<value>[^#]*)")
+WILDCARD_COMPONENT = re.compile(r"(?:^|[.\s])[xX*](?:$|[.\s])")
+BLOCK_SCALAR = ("|", ">", "|-", ">-", "|+", ">+")
+
+
+def _toolchain_values(lines: list[str]) -> Iterable[tuple[int, str, str]]:
+    """(zero-based line, key, value) for every toolchain input, block-scalar lists included."""
+    for index, line in enumerate(lines):
+        found = TOOLCHAIN_INPUT.match(line)
+        if found is None:
+            continue
+        value = found["value"].strip().strip("'\"")
+        if value and value not in BLOCK_SCALAR:
+            yield index, found["key"], value
+            continue
+        for offset, following in enumerate(lines[index + 1 :], index + 1):
+            if not following.strip():
+                continue
+            if len(following) - len(following.lstrip()) <= len(found["indent"]):
+                break
+            listed = following.split("#", 1)[0].strip().strip("-'\" ")
+            if listed:
+                yield offset, found["key"], listed
+
+
+def check_wildcard_toolchains(path: Path, lines: list[str]) -> Iterable[Violation]:
+    """A finding for a workflow toolchain input written as a wildcard (`9.0.x`, `20.*`)."""
+    if not looks_like_workflow(path):
+        return
+    for index, key, value in _toolchain_values(lines):
+        if not WILDCARD_COMPONENT.search(value) or line_exemption_reason(lines, index, UNPINNED_RULE):
+            continue
+        fix = (
+            "Use `global-json-file: global.json` so CI installs exactly the SDK the repo builds with"
+            if key == "dotnet-version"
+            else "Name the release"
+        )
+        yield Violation(
+            path=path,
+            line=index + 1,
+            rule=UNPINNED_RULE,
+            message=(
+                f"`{key}: {value}` installs whichever release is newest on the day the job runs, so "
+                f"two runs of one commit can build with different toolchains. {fix}; a second SDK "
+                f"the build also needs is listed by its exact version."
+            ),
+        )
+
+
 def check_unpinned_dependencies(path: Path, lines: list[str], repo_root: Path) -> Iterable[Violation]:
     """A finding for every declaration in this file that names a range, a floating tag or a branch."""
-    try:
-        relative = path.relative_to(repo_root)
-    except ValueError:
-        relative = path
-    pack_itself = is_the_pack_itself(repo_root)
-    reader = reader_for(path.name, relative, pack_itself)
-    if reader is None:
-        return
-    text = "\n".join(lines)
-    if not pack_itself and PACK_FOOTER in text:
-        return
-    try:
-        declared = list(reader(relative, text))
-    except ValueError as error:
-        warn_unreadable(relative, error, f"{UNPINNED_RULE} could not check its declarations")
-        return
-    for dependency in declared:
+    yield from check_wildcard_toolchains(path, lines)
+    declared = declarations_in_file(path, lines, repo_root, f"{UNPINNED_RULE} could not check its declarations")
+    for dependency in declared or ():
         if dependency.is_pinned or line_exemption_reason(lines, dependency.line - 1, UNPINNED_RULE):
             continue
         yield Violation(

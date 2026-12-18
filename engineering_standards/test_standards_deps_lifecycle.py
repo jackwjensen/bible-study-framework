@@ -34,6 +34,19 @@ def test_the_runtimes_and_databases_map_to_their_products() -> None:
     assert product_for(dependency(NUGET, "dotnet-ef")) == "dotnet"
 
 
+def test_serilogs_hosting_packages_track_dotnet() -> None:
+    # Their majors follow the .NET major they target, so a line lives as long as that .NET line.
+    assert product_for(dependency(NUGET, "Serilog.AspNetCore")) == "dotnet"
+    assert product_for(dependency(NUGET, "Serilog.Extensions.Hosting")) == "dotnet"
+    assert product_for(dependency(NUGET, "Serilog.Extensions.Logging")) == "dotnet"
+    assert product_for(dependency(NUGET, "Serilog.Settings.Configuration")) == "dotnet"
+
+
+def test_serilog_itself_and_its_sinks_do_not_track_dotnet() -> None:
+    assert product_for(dependency(NUGET, "Serilog")) is None
+    assert product_for(dependency(NUGET, "Serilog.Sinks.Console")) is None
+
+
 def test_a_package_or_a_vendor_image_has_no_lifecycle() -> None:
     assert product_for(dependency(NUGET, "Stripe.net")) is None
     assert product_for(dependency(PYPI, "ruff")) is None

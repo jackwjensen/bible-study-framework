@@ -19,9 +19,11 @@ Source of truth: engineering-standards/engineering_standards/standards_registry.
 
 from __future__ import annotations
 
+from standards_advisories import ADVISORY_RULE
 from standards_deps_pinning import UNPINNED_RULE
 from standards_dotnet_images import DOTNET_TOOLCHAIN
 from standards_ef_provider import EF_PROVIDER_RULE
+from standards_machine_paths import RULE as MACHINE_PATH_RULE
 from standards_node_support import NODE_TOOLCHAIN
 from standards_packages import HOLDBACK_RULE, WILDCARD_RULE
 from standards_php_support import PHP_RULE, PHP_TOOLCHAIN
@@ -63,12 +65,27 @@ TOOLCHAINS = (PYTHON_TOOLCHAIN, NODE_TOOLCHAIN, PHP_TOOLCHAIN, DOTNET_TOOLCHAIN)
 # today, and "blocking is the pack doing its job" (Jack, 2026-10-02) -- a repo pins, it does not
 # grandfather. Line-exemptable like the rest.
 #
+# ADVISORY_RULE joins them with the sharpest case of all, and it is a different argument from
+# every other entry here. The rest say "the date arrives regardless" or "the cost is charged
+# anyway"; this one says the finding is an unauthenticated remote read and write of worker
+# memory with a public proof of concept (CVE-2026-123007), reachable from the internet while
+# the entry sits in the file. A baseline defers debt. There is nothing here to defer, and a
+# baselined one would be a live vulnerability recorded as accepted -- by a mechanism whose
+# whole purpose is to let a repo adopt the pack without a wall of red. Line-exemptable, which
+# is also the hatch the OpenResty case needs: see standards_advisories.py.
+#
 # TECHNICAL_ERROR_RULE joins them because each finding is a defect a user meets today -- an
 # English stack-trace sentence where an explanation belongs -- and a baselined one is that bug
 # filed as accepted (Jack, 2026-10-06, after InvoTrack's seventy). A repo on its next pull fixes
 # the site, declares its carrier in `userFacingExceptions`, or marks the line with a reason.
+#
+# MACHINE_PATH_RULE joins them on Jack's ruling (2026-12-17): "an absolute path is equal to a
+# bug". A baselined one is a clone that fails on the next PC, filed as accepted; the line or
+# file marker is the hatch for the fixture that genuinely has to hold one.
 NEVER_BASELINED: frozenset[str] = frozenset(
     {
+        ADVISORY_RULE,
+        MACHINE_PATH_RULE,
         TECHNICAL_ERROR_RULE,
         RUNTIME_RULE,
         EF_PROVIDER_RULE,
