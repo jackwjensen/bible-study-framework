@@ -38,7 +38,7 @@ from sync_http import logout as http_logout
 from study_file import StudyFileError, load_study
 from sync_plan import (
     COMPARE, CONFLICT, FORGET, LOCAL_DELETE, NOTHING, PULL, PUSH, PUSH_DELETE, STILL_OPEN, Step,
-    plan, same_claim
+    plan, same_claim, split_listing
 )
 from sync_state import (
     KIND_DIRS, SyncState, TokenStore, atomic_write, conflict_path, content_sha, item_path,
@@ -99,8 +99,14 @@ class Syncer:
         local, skipped = scan_local(self.root)
         for name in skipped:
             print(f"  skipped (not a syncable id): {name}")
+        remote_items, refused = split_listing(feed["items"])
+        for name in refused:
+            message = (f"the server listed {name}, which cannot name a file in this corpus; "
+                       "skipped. Tell whoever runs the server.")
+            if message not in self.outcome.errors:
+                self.outcome.errors.append(message)
         open_keys = {self._key_of(path) for path in open_conflicts(self.root)}
-        steps = plan(self.state.items, local, feed["items"], listed=listed,
+        steps = plan(self.state.items, local, remote_items, listed=listed,
                      conflicts_open=open_keys)
         if self.dry_run:
             self._print_plan(steps)

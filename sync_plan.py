@@ -24,7 +24,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from study_corpus import FINDING_LIST_FIELDS, THREAD_LIST_FIELDS
-from sync_state import content_sha
+from sync_state import content_sha, item_ok
 
 # The sync modules are copied unchanged into corpora whose tooling has moved the
 # parser out of study_corpus into its own module (jacks_corner's study/ has). Ask
@@ -113,6 +113,26 @@ def plan_item(key: str, base: dict | None, local: bytes | None, remote: dict | N
         step.detail = ("deleted here, edited on the server" if there
                        else "edited here, deleted on the server")
     return step
+
+
+def split_listing(remote_items: object) -> tuple[list[dict], list[str]]:
+    """The server's listing, split into items safe to plan and the names refused.
+
+    A slug becomes a file name here, so a listed `../../x`, an absolute path or a
+    kind this corpus has no folder for is never planned: a pull would write it
+    and a deletion would remove it, outside the corpus. Each refusal is named
+    (shortened, quoted) so the reader sees that the server sent it.
+    """
+    safe: list[dict] = []
+    refused: list[str] = []
+    for item in remote_items if isinstance(remote_items, list) else []:
+        kind = item.get("kind") if isinstance(item, dict) else None
+        slug = item.get("slug") if isinstance(item, dict) else None
+        if item_ok(kind, slug):
+            safe.append(item)
+        else:
+            refused.append(f"{str(kind)[:40]!r}/{str(slug)[:80]!r}")
+    return safe, refused
 
 
 def plan(base_items: dict, local: dict, remote_items: list[dict], *, listed: bool,

@@ -369,7 +369,7 @@ class Client:
         return body
 
     def get(self, kind: str, slug: str) -> dict | None:
-        status, headers, data = self.call("GET", f"/{kind}/{slug}")
+        status, headers, data = self.call("GET", _item_url(kind, slug))
         if status == 404:
             return None
         if status != 200:
@@ -380,7 +380,7 @@ class Client:
 
     def put(self, kind: str, slug: str, content: bytes, *, version: str | None) -> dict:
         condition = {"If-Match": f'"{version}"'} if version else {"If-None-Match": "*"}
-        status, _, data = self.call("PUT", f"/{kind}/{slug}", body=content, headers={
+        status, _, data = self.call("PUT", _item_url(kind, slug), body=content, headers={
             "Content-Type": "text/markdown; charset=utf-8", **condition})
         body = _json(data)
         if status in (200, 201):
@@ -388,10 +388,19 @@ class Client:
         raise ApiError(status, body)
 
     def delete(self, kind: str, slug: str, *, version: str) -> None:
-        status, _, data = self.call("DELETE", f"/{kind}/{slug}",
+        status, _, data = self.call("DELETE", _item_url(kind, slug),
                                     headers={"If-Match": f'"{version}"'})
         if status not in (200, 204):
             raise ApiError(status, _json(data))
+
+
+def _item_url(kind: str, slug: str) -> str:
+    """One item's path below the corpus, each segment encoded.
+
+    The names are checked before they get here (sync_state.item_ok); encoding is
+    the second layer, so a name can never add a path segment or a query.
+    """
+    return f"/{urllib.parse.quote(kind, safe='')}/{urllib.parse.quote(slug, safe='')}"
 
 
 def _header(headers: dict, name: str) -> str:
