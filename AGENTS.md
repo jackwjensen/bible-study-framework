@@ -86,6 +86,9 @@ required fields, and invalid `status` / `claim_type` / `origin`. Commit the find
   finding `builds_on`, or a counter it sits `tension_with`. Otherwise don't write it.
 - **Frame a finding around the user's claim**, letting external scholarship sit inside it as
   scaffolding. Don't title a finding as a lexicon entry.
+- **A ruling on a claim is a decision, never a status.** When a court, an authority or a council has
+  tried a finding, propose a `decisions/<id>.md` (see README, Decisions) and let the user confirm it;
+  never move the finding's `status:` because of it, and never set an outcome the user did not state.
 - **Open questions are threads, not findings.** `threads/<id>.md`, `status: open | deferred | resolved`.
   A `deferred` thread is parked on purpose — don't work it until the user calls for it. Forcing a
   verdict early is exactly what a thread prevents.
@@ -105,7 +108,7 @@ Three purposes, three tools. **The table decides; never pick a tool by guessing.
 |---|---|---|---|
 | A public feed | `packs.py` | one way, read-only into `imported/` | anyone; findable in a public list |
 | A private feed | `packs.py` | one way, read-only into `imported/` | whoever the publisher gave a link |
-| Your own devices | `sync.py` | two-way, your own `findings/`, `themes/`, `threads/` | you, signed in |
+| Your own devices | `sync.py` | two-way, your own `findings/`, `themes/`, `threads/`, `decisions/` | you, signed in |
 
 - **A user wanting their own work on another computer needs `sync.py`**, never a subscription to their
   own feed — that would land a second copy of every finding in `imported/`. If `pull` warns that a

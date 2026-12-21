@@ -31,7 +31,7 @@ from user_secrets import (adopt_legacy, app_copies, atomic_write, legacy_user_di
                           user_dir, write_private)
 
 #: Item kinds the protocol knows, and the corpus folder each lives in.
-KIND_DIRS = {"finding": "findings", "theme": "themes", "thread": "threads"}
+KIND_DIRS = {"finding": "findings", "theme": "themes", "thread": "threads", "decision": "decisions"}
 
 #: What a slug may be on the wire: the [[wikilink]] alphabet, length-capped, and
 #: no leading, trailing or doubled dash (the protocol's own rule; a file the
@@ -113,8 +113,8 @@ def conflict_path(root: Path, kind: str, slug: str) -> Path:
 def scan_local(root: Path) -> tuple[dict[str, bytes], list[str]]:
     """Every syncable file on disk as {key: bytes}, plus the names it skipped.
 
-    Only `findings/`, `themes/` and `threads/` — never `imported/`, which holds
-    other people's work and is nobody's to publish under this account.
+    Only `findings/`, `themes/`, `threads/` and `decisions/` — never `imported/`,
+    which holds other people's work and is nobody's to publish under this account.
     """
     found: dict[str, bytes] = {}
     skipped: list[str] = []

@@ -90,6 +90,7 @@ the assistant re-invents your conclusions with fresh drift each time. With one, 
 | [`user_secrets.py`](user_secrets.py) | Keeps sync sign-ins and private-feed keys in your user profile, never in the corpus |
 | `findings/` | One atomic claim per file. Yours. Starts empty |
 | `threads/` | Open questions that aren't settled claims yet |
+| `decisions/` | Optional: who tested a claim, when, and with what result (see Decisions) |
 | `themes/` | Optional hub pages grouping findings by topic |
 | `imported/` | Findings received from other people — read-only, quarantined |
 
@@ -250,6 +251,33 @@ Open questions that aren't claims yet live in `threads/<id>.md` with `status: op
 resolved`. Use one when a question is live but a verdict would be premature. Forcing a verdict early is
 the failure a thread exists to prevent.
 
+### Decisions
+
+Where a claim has been **tested by someone with the power to decide** — a court on a legal argument,
+a council on a doctrinal one — record the decision in `decisions/<id>.md`:
+
+```yaml
+---
+id: hr-2026-1
+title: Højesterets dom om ligeløn
+decided_by: Højesteret
+level: 3                 # optional: the instance, so an appeal is told from a first ruling
+date: 2026-03-14         # YYYY-MM-DD
+reference: U.2026.1234H  # what it is cited by: a case number, an U-reference, an ECLI
+outcomes:
+  - finding: equal-pay-covers-bonus
+    outcome: upheld      # upheld | partly-upheld | rejected | not-ruled-on
+appealed_to: []          # later decisions, by id
+overturned_by: []
+---
+```
+
+The outcome belongs to the **pair** of decision and finding, never to the finding: a later appeal is a
+new decision that `overturned_by` names, not an edit of the first. A finding's `status:` stays yours
+— a ruling is a fact about the world, your confidence is a fact about you. The body may hold your own
+copy of the ruling's text; a decision is never a source this corpus answers from. Optional: a corpus
+that never records one has no `decisions/` folder and nothing changes.
+
 ## Reading discipline — sense and tone
 
 Two failures the **reader** introduces, alongside the assistant-side guardrails in
@@ -323,7 +351,7 @@ Three purposes, three different things — which tool is for what:
 |---|---|---|---|
 | A public feed | `packs.py` | one way, read-only into `imported/` | anyone; findable in a public list |
 | A private feed | `packs.py` | one way, read-only into `imported/` | whoever the publisher gave a link |
-| Your own devices | `sync.py` | two-way, your own `findings/`, `themes/`, `threads/` | you, signed in |
+| Your own devices | `sync.py` | two-way, your own `findings/`, `themes/`, `threads/`, `decisions/` | you, signed in |
 
 A reader never follows their **own** feed: the same findings would land in `imported/` beside the
 originals. Their own work moves by sync. A private feed's link carries a key; it is kept in your user

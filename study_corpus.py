@@ -28,6 +28,7 @@ STUDY_DIR = Path(__file__).resolve().parent
 FINDINGS_DIR = STUDY_DIR / "findings"
 THEMES_DIR = STUDY_DIR / "themes"
 THREADS_DIR = STUDY_DIR / "threads"
+DECISIONS_DIR = STUDY_DIR / "decisions"
 IMPORTED_DIR = STUDY_DIR / "imported"
 INDEX_FILE = STUDY_DIR / "INDEX.md"
 # Each imported pack's manifest, at the root of imported/<author-id>/. packs.py writes it on
@@ -94,6 +95,18 @@ THREAD_STATUS_ORDER = ["open", "deferred", "resolved"]
 
 #: List-valued frontmatter fields on a thread.
 THREAD_LIST_FIELDS = ["themes", "keywords", "related"]
+
+#: What a decision did to a finding it tried. A decision records who tested a claim, when,
+#: and with what result — a court on a legal argument, a council on a doctrinal one — and
+#: the outcome belongs to the pair, so one appeal can reverse another without editing it.
+VALID_OUTCOMES = ["upheld", "partly-upheld", "rejected", "not-ruled-on"]
+
+#: Frontmatter fields every decision must carry: what it is, who made it, when, and the
+#: reference it is cited by — the key a later corpus of rulings would link it to.
+REQUIRED_DECISION_FIELDS = ["id", "title", "decided_by", "date", "reference"]
+
+#: A decision's date, ISO: the one form two readers cannot write differently.
+DECISION_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 # ── ordering helpers ─────────────────────────────────────────────────────────
@@ -279,6 +292,51 @@ def load_threads() -> dict:
         record["wikilinks"] = wikilinks(record["body"])
         threads[thread_id] = record
     return dict(sorted(threads.items(), key=lambda kv: byte_key(kv[0])))
+
+
+def load_decisions() -> dict:
+    """
+    Load every decision as an id-keyed dict: a record of who tested which findings, when,
+    and with what result.
+
+    `outcomes:` is a list of `- finding: <id>` / `outcome: <value>` pairs — a list of maps,
+    the one nested shape the frontmatter reader holds — saying what the decision did to each
+    finding it tried; `appealed_to:` and `overturned_by:` name later decisions. The body may
+    hold the decision's text, which is the reader's own copy — a decision is never a source
+    this corpus answers from.
+    """
+    decisions: dict = {}
+    if not DECISIONS_DIR.exists():
+        return decisions
+    for file in sorted(DECISIONS_DIR.glob("*.md"), key=lambda p: byte_key(p.name)):
+        parsed = load_content(file)
+        if parsed is None:
+            continue
+        decision_id = file.stem
+        meta = parsed["meta"]
+        raw = meta.get("outcomes") or []
+        entries = raw if isinstance(raw, list) else [raw]
+        decisions[decision_id] = {
+            "id": decision_id,
+            "file": "decisions/" + file.name,
+            "meta": meta,
+            "body": parsed["body"],
+            "title": str(meta.get("title", decision_id) or decision_id).strip(),
+            "decided_by": str(meta.get("decided_by", "") or "").strip(),
+            "level": str(meta.get("level", "") or "").strip(),
+            "date": str(meta.get("date", "") or "").strip(),
+            "reference": str(meta.get("reference", "") or "").strip(),
+            # (finding, outcome) pairs in the order written; a malformed entry keeps its place
+            # as ("", "") so the validator can name it rather than it vanishing.
+            "outcomes": [
+                (str(entry.get("finding", "") or "").strip(), str(entry.get("outcome", "") or "").strip())
+                if isinstance(entry, dict) else ("", "")
+                for entry in entries
+            ],
+            "appealed_to": normalize_list(meta.get("appealed_to")),
+            "overturned_by": normalize_list(meta.get("overturned_by")),
+        }
+    return dict(sorted(decisions.items(), key=lambda kv: byte_key(kv[0])))
 
 
 def load_imported() -> list[dict]:
