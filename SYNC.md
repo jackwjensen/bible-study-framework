@@ -115,7 +115,7 @@ is the reader's judgment, like any other change to a finding. Show both, propose
 
 ## What moves, and what does not
 
-- **Moves:** `findings/`, `themes/`, `threads/` — files whose id is lowercase letters and digits,
+- **Moves:** `findings/`, `themes/`, `threads/`, `decisions/` — files whose id is lowercase letters and digits,
   with single dashes between words (anything else is skipped and named).
 - **Never moves:** `imported/` (other people's work is not yours to publish), `INDEX.md` (generated),
   anything else.

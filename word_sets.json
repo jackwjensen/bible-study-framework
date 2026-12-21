@@ -62,9 +62,23 @@
         "index.imported.version": "version {version}",
         "index.threads.open": "{word} — live / unresolved",
         "index.threads.deferred": "{word} — parked on purpose (do not open until called for)",
-        "index.threads.resolved": "{word} — settled (kept for history)"
+        "index.threads.resolved": "{word} — settled (kept for history)",
+        "count.decision.one": "decision",
+        "count.decision.other": "decisions",
+        "index.decisions.heading": "Decisions — where a claim was tested",
+        "decisions.outcome.upheld": "Upheld",
+        "decisions.outcome.partly-upheld": "Partly upheld",
+        "decisions.outcome.rejected": "Rejected",
+        "decisions.outcome.not-ruled-on": "Not ruled on"
       },
       "da": {
+        "count.decision.one": "afgørelse",
+        "count.decision.other": "afgørelser",
+        "index.decisions.heading": "Afgørelser — hvor et udsagn blev prøvet",
+        "decisions.outcome.upheld": "Medhold",
+        "decisions.outcome.partly-upheld": "Delvis medhold",
+        "decisions.outcome.rejected": "Ikke medhold",
+        "decisions.outcome.not-ruled-on": "Ikke taget stilling",
         "findings.status.hypothesis": "Hypotese",
         "findings.status.developing": "Under udvikling",
         "findings.status.established": "Etableret",
@@ -94,7 +108,8 @@
         "count.thread.one": "open question",
         "count.thread.other": "open questions",
         "adopt.confirm": "I would put this forward",
-        "index.threads.heading": "Open questions"
+        "index.threads.heading": "Open questions",
+        "index.decisions.heading": "Decisions"
       },
       "da": {
         "findings.status.hypothesis": "Idé",
@@ -110,6 +125,7 @@
         "count.thread.one": "uafklaret spørgsmål",
         "count.thread.other": "uafklarede spørgsmål",
         "adopt.confirm": "Jeg vil fremføre dette",
+        "index.decisions.heading": "Afgørelser",
         "index.generated": "<!-- GENERERET af {script} — redigér ikke i hånden. Kør: python {script} -->",
         "index.title": "Oversigt over studiet",
         "index.intro": "Kortet over alle {findings} i dette studie. Ét enkelt udsagn pr. fil i `findings/`; hvor fast det står, fremgår af `status:` i hvert enkelt {finding}. **Læs dette først**, før du arbejder videre med studiet, og åbn derefter de {findings}, kortet peger på. Filen er genereret — ret filerne i `findings/` og kør derefter `python {script}`.",

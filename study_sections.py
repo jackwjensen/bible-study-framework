@@ -290,8 +290,28 @@ def section_imported(packs: list[dict], words: dict[str, str]) -> list[str]:
     return out
 
 
+def section_decisions(decisions: dict, findings: dict, words: dict[str, str]) -> list[str]:
+    """Each decision, newest first, with what it did to each finding it tried.
+
+    Absent when there are none, so a corpus that never records one sees no new heading.
+    """
+    if not decisions:
+        return []
+    out = [f"## {say(words, 'index.decisions.heading')}", ""]
+    for decision in sorted(decisions.values(), key=lambda d: (d["date"], d["id"]), reverse=True):
+        line = f"- [{decision['title']}]({decision['file']}) — {decision['decided_by']}, {decision['date']}"
+        if decision["reference"]:
+            line += f", {decision['reference']}"
+        out.append(line)
+        for finding, outcome in decision["outcomes"]:
+            title = findings[finding]["title"] if finding in findings else finding
+            out.append(f"  - {title}: _{words.get('decisions.outcome.' + outcome, outcome)}_")
+    out.append("")
+    return out
+
+
 def build_index(findings: dict, themes: dict, threads: dict, imported: list[dict],
-                words: dict[str, str]) -> str:
+                words: dict[str, str], decisions: dict | None = None) -> str:
     out = [
         say(words, "index.generated", script=SCRIPT_NAME),
         "",
@@ -311,5 +331,6 @@ def build_index(findings: dict, themes: dict, threads: dict, imported: list[dict
     out += section_by_citation(findings, words)
     out += section_relationships(findings, words)
     out += section_threads(threads, words)
+    out += section_decisions(decisions or {}, findings, words)
     out += section_imported(imported, words)
     return "\n".join(out) + "\n"

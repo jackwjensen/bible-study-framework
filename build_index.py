@@ -22,8 +22,9 @@ from __future__ import annotations
 import sys
 
 from study_corpus import (
-    CITATION_SHAPE, FINDINGS_DIR, INDEX_FILE, STUDY_DIR, REQUIRED_FINDING_FIELDS, THEMES_DIR, THREADS_DIR, VALID_CLAIM_TYPES, VALID_ORIGINS, VALID_STATUSES,
-    VALID_THREAD_STATUSES, linkable_id, load_findings, load_imported, load_themes,
+    CITATION_SHAPE, DECISION_DATE, DECISIONS_DIR, FINDINGS_DIR, INDEX_FILE, STUDY_DIR, REQUIRED_DECISION_FIELDS,
+    REQUIRED_FINDING_FIELDS, THEMES_DIR, THREADS_DIR, VALID_CLAIM_TYPES, VALID_ORIGINS, VALID_OUTCOMES, VALID_STATUSES,
+    VALID_THREAD_STATUSES, linkable_id, load_decisions, load_findings, load_imported, load_themes,
     load_threads
 )
 from study_file import StudyFileError, load_study
@@ -33,7 +34,8 @@ from study_words import words_for
 # ── validation ───────────────────────────────────────────────────────────────
 
 def validate(findings: dict, themes: dict, threads: dict,
-             imported: list[dict] | None = None) -> tuple[list[str], list[str]]:
+             imported: list[dict] | None = None,
+             decisions: dict | None = None) -> tuple[list[str], list[str]]:
     """Validate the corpus. Returns (errors, notices); only errors fail --check."""
     errors: list[str] = []
     notices: list[str] = []
@@ -149,7 +151,35 @@ def validate(findings: dict, themes: dict, threads: dict,
         if theme_id not in used_themes:
             notices.append(f"{theme['file']}: theme hub is not referenced by any finding yet")
 
+    errors += validate_decisions(decisions or {}, edge_targets)
     return list(dict.fromkeys(errors)), list(dict.fromkeys(notices))
+
+
+def validate_decisions(decisions: dict, finding_ids: set[str]) -> list[str]:
+    """A decision's required fields, its date, the findings it tried and the decisions it names."""
+    errors: list[str] = []
+    for decision_id, decision in decisions.items():
+        where = decision["file"]
+        for field in REQUIRED_DECISION_FIELDS:
+            if str(decision.get(field, "") or "").strip() == "":
+                errors.append(f"{where}: missing required frontmatter field '{field}'")
+        declared_id = str(decision["meta"].get("id", "") or "").strip()
+        if declared_id != "" and declared_id != decision_id:
+            errors.append(f"{where}: frontmatter id '{declared_id}' does not match filename id '{decision_id}'")
+        if decision["date"] != "" and DECISION_DATE.fullmatch(decision["date"]) is None:
+            errors.append(f"{where}: date '{decision['date']}' is not YYYY-MM-DD")
+        for finding, outcome in decision["outcomes"]:
+            if finding == "":
+                errors.append(f"{where}: an outcome names no finding (write '- finding: <id>' then 'outcome: <value>')")
+            elif finding not in finding_ids:
+                errors.append(f"{where}: outcome names unknown finding id '{finding}'")
+            if outcome not in VALID_OUTCOMES:
+                errors.append(f"{where}: invalid outcome '{outcome}' (allowed: {', '.join(VALID_OUTCOMES)})")
+        for link in ("appealed_to", "overturned_by"):
+            for target in decision[link]:
+                if target not in decisions:
+                    errors.append(f"{where}: {link} references unknown decision id '{target}'")
+    return errors
 
 
 def unresolved_sync_conflicts() -> list[str]:
@@ -162,7 +192,7 @@ def unresolved_sync_conflicts() -> list[str]:
     costs it nothing.
     """
     found = []
-    for directory in (FINDINGS_DIR, THEMES_DIR, THREADS_DIR):
+    for directory in (FINDINGS_DIR, THEMES_DIR, THREADS_DIR, DECISIONS_DIR):
         if directory.is_dir():
             found += [f"{directory.name}/{path.name}" for path in sorted(directory.glob("*.md.remote"))]
     return [f"{name}: unresolved sync conflict — make the .md say what it should, delete "
@@ -184,7 +214,8 @@ def main(argv: list[str]) -> int:
     themes = load_themes()
     threads = load_threads()
     imported = load_imported()
-    errors, notices = validate(findings, themes, threads, imported)
+    decisions = load_decisions()
+    errors, notices = validate(findings, themes, threads, imported, decisions)
     errors += unresolved_sync_conflicts()
 
     # Windows consoles default to a legacy codepage; the corpus is full of
@@ -198,6 +229,8 @@ def main(argv: list[str]) -> int:
         print(f"error:  {error}", file=sys.stderr)
 
     counts = f"{len(findings)} findings, {len(themes)} theme hubs, {len(threads)} threads"
+    if decisions:
+        counts += f", {len(decisions)} decisions"
     if imported:
         counts += f", {sum(len(p['findings']) for p in imported)} imported from {len(imported)} pack(s)"
 
@@ -212,7 +245,7 @@ def main(argv: list[str]) -> int:
         return 0
 
     INDEX_FILE.write_text(build_index(findings, themes, threads, imported,
-                                    words_for(study.word_set, study.language)),
+                                    words_for(study.word_set, study.language), decisions),
                           encoding="utf-8", newline="\n")
     print(f"Wrote {INDEX_FILE.name} — {counts}, {len(notices)} notice(s).",
           file=sys.stderr)
